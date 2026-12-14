@@ -1,0 +1,119 @@
+import compression from "compression";
+import cors from "cors";
+import express, { Request, Response } from "express";
+import http from "http";
+import mongoose, { ConnectOptions } from "mongoose";
+import morgan from "morgan";
+import { Server } from "socket.io";
+import AdminRoutes from "./AdminRoutes";
+import { DB, PORT } from "./Config";
+import {
+  InitializeSetting,
+  InitializeShopSettings,
+} from "./Controllers/SettingsController";
+import { errorHandler } from "./Middleware/errorHandler";
+import Routes from "./UserRoutes";
+import { requestMetricsMiddleware } from "./Utils/RequestMetrics";
+import { startRealtimeTrafficBroadcast } from "./Utils/RealtimeTrafficBroadcaster";
+import { startEventLoopMonitor } from "./Utils/ProcessHealth";
+import { startBirthdayGreetingScheduler } from "./Utils/BirthdayGreeting";
+// import "./workers/orderWorker";
+
+// Workers can share any TCP connection
+// In this case it is an HTTP server
+
+const app = express();
+
+/* Gzip every JSON response.
+ *
+ * Nothing compressed these before: the proxy in front only gzips text/html, so
+ * `/blogs/get-all` went out as 49 KB and the handful of lookups the storefront
+ * needs to render its homepage came to roughly 140 KB of plain JSON. These
+ * bodies are highly repetitive, so gzip takes them down by about 85%.
+ *
+ * The 1 KB threshold is compression's default: below it the gzip header and the
+ * CPU cost outweigh what is saved. Requests asking for no compression are
+ * honoured through the standard `x-no-compression` opt-out.
+ */
+app.use(
+  compression({
+    threshold: 1024,
+    filter: (req, res) =>
+      req.headers["x-no-compression"] ? false : compression.filter(req, res),
+  })
+);
+
+// AI prompts (product details, Bangla copy) can pass the default 100 KB.
+app.use("/v1/admin/ai", express.json({ limit: "1mb" }));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+const allowedOrigins = [
+  "http://localhost:5000",
+  "http://localhost:5173",
+  "http://localhost:5174",
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "https://bongoboti.com",
+  "https://admin.bongoboti.com",
+  "https://blogs.bongoboti.com",
+];
+
+const corsOptions = {
+  origin: (
+    origin: string | undefined,
+    callback: (err: Error | null, allow?: boolean) => void
+  ) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true); // Allow the request
+    } else {
+      callback(new Error("Not allowed by CORS")); // Reject the request
+    }
+  },
+  methods: "GET,HEAD,PUT,PATCH,POST,DELETE",
+  credentials: true, // Allow cookies & auth headers
+};
+
+app.use(cors(corsOptions)); // Apply CORS middleware
+
+app.use(errorHandler);
+app.use(morgan("tiny"));
+// Samples latency/error rate for the admin System Health page.
+app.use(requestMetricsMiddleware);
+
+app.get("/", (req: Request, res: Response) => {
+  res.send("Hello ! Welcome to Bongoboti backend");
+});
+
+app.use("/v1", Routes);
+app.use("/v1/admin", AdminRoutes);
+
+const server = http.createServer(app);
+
+export const customSocketIo = new Server(server, {
+  cors: {
+    origin: [
+      "http://localhost:5173",
+      "http://localhost:5174",
+      "https://admin.bongoboti.com",
+    ],
+    methods: ["GET", "POST"],
+  },
+});
+
+mongoose.set("strictQuery", false);
+mongoose
+  .connect(DB, {
+    useNewUrlParser: true,
+    useUnifiedTopology: true,
+  } as ConnectOptions)
+  .then(() =>
+    server.listen(PORT, () => {
+      console.log(`Database Connection Successfully`);
+      InitializeSetting();
+      InitializeShopSettings();
+      startEventLoopMonitor();
+      startRealtimeTrafficBroadcast();
+      startBirthdayGreetingScheduler();
+    })
+  )
+  .catch(() => console.log("Database Connection Failed"));

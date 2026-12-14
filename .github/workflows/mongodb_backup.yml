@@ -1,0 +1,68 @@
+name: Bongoboti MongoDB Backup
+
+on:
+  schedule:
+    # 12 AM BST -> 6 PM UTC (previous day)
+    - cron: "0 18 * * *"
+  workflow_dispatch: # allow manual trigger too
+
+jobs:
+  backup:
+    # Pinned: the MongoDB apt repo below is for Ubuntu 24.04 (noble).
+    runs-on: ubuntu-24.04
+
+    env:
+      MONGO_URL: ${{ secrets.DATABASE }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
+      AWS_REGION: ${{ secrets.S3_BUCKET_REGION }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET_NAME }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install MongoDB Database Tools
+        # apt-key no longer exists on current Ubuntu; the repo key goes in a
+        # keyring that only this source is allowed to use (signed-by).
+        run: |
+          set -euo pipefail
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc \
+            | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+          echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" \
+            | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
+          sudo apt-get update
+          sudo apt-get install -y mongodb-database-tools
+          mongodump --version
+
+      - name: Create backup
+        run: |
+          TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
+          BACKUP_FILE="backup_$TIMESTAMP.archive"
+          mongodump --uri="$MONGO_URL" --archive="$BACKUP_FILE" --gzip
+          echo "BACKUP_FILE=$BACKUP_FILE" >> $GITHUB_ENV
+
+      - name: Validate region variable
+        run: |
+          RAW_REGION="$AWS_REGION"
+          # Trim whitespace/newlines that can come from misconfigured secrets.
+          NORMALIZED_REGION="$(echo "$RAW_REGION" | tr -d '[:space:]')"
+
+          if [[ -z "$NORMALIZED_REGION" ]]; then
+            echo "error: AWS_REGION is empty after normalization" >&2
+            exit 1
+          fi
+
+          # Enforce expected AWS region format (e.g. us-east-1).
+          if ! [[ "$NORMALIZED_REGION" =~ ^[a-z]{2}-[a-z-]+-[0-9]+$ ]]; then
+            echo "error: AWS_REGION has invalid format after normalization: '$NORMALIZED_REGION'" >&2
+            echo "hint: set secret S3_BUCKET_REGION to a valid value like 'ap-south-1'" >&2
+            exit 1
+          fi
+
+          echo "AWS_REGION_NORMALIZED=$NORMALIZED_REGION" >> $GITHUB_ENV
+
+      - name: Upload to S3
+        run: |
+          # explicitly pass region in case environment variable is misinterpreted
+          aws s3 cp "$BACKUP_FILE" "s3://$S3_BUCKET/mongodb-backups/$BACKUP_FILE" --region "$AWS_REGION_NORMALIZED"

@@ -1,0 +1,420 @@
+import { RequestHandler } from "express";
+import mongoose from "mongoose";
+import AffiliateUsers from "../AdminModels/AffiliateUserModel";
+import Coupon from "../AdminModels/CouponModel";
+import Cart from "../Models/CardModel";
+import Checkout from "../Models/CheckoutModel";
+import CouponOrder from "../Models/CouponOrderModel";
+import Order from "../Models/OrderModel";
+import Product, { SingleProductType } from "../Models/ProductsModel";
+import Users from "../Models/UserModels";
+import { isBengaliText } from "../Utils/isBanglaText";
+import { SendMessageToSingleNumber } from "../Utils/SendMessage";
+import { sendSocketNotification } from "../Utils/SocketConnection";
+import {
+  GetOrderSerial,
+  IncreaseOrderSerial,
+  IncreaseOrderSerialManually,
+  resetOrderSerial,
+} from "./SettingsController";
+import { AddNewHistory } from "../Utils/HistoryUtils";
+import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
+
+const generateSigDigitNumber = (startingNumber: number) => {
+  let number = startingNumber.toString();
+  while (number.length < 6) {
+    number = "0" + number;
+  }
+  return number;
+};
+
+// check and update how order is created without product
+export const createNewOrderUnified: RequestHandler = async (req, res) => {
+  const {
+    tokenPayload,
+    name,
+    email,
+    phoneNumber,
+    division,
+    district,
+    deliveryAddress,
+    signUpMethod,
+    signUpBy,
+    zipCode,
+    paidAmount,
+    adminDiscount,
+    userIpAddress,
+    couponDiscount,
+    sessionId,
+  } = req.body;
+
+  const initialOrderNo = await GetOrderSerial();
+  // Determine user
+  let user: any = null;
+
+  try {
+    let isFound = true;
+    let orderId = ``;
+    while (isFound) {
+      orderId = `GMK-${generateSigDigitNumber(initialOrderNo)}`;
+      const dbOrderNoDoc = await Order.findOne({ orderId });
+      if (!dbOrderNoDoc) {
+        isFound = false;
+      } else {
+        const totalOrderCount = await Order.countDocuments();
+        orderId = `GMK-${generateSigDigitNumber(totalOrderCount + 1)}`;
+        await IncreaseOrderSerialManually(totalOrderCount);
+        isFound = false;
+      }
+    }
+
+    await AddNewHistory({
+      userId: user?._id,
+      title: "Order Creation Attempt by User",
+      descriptions: JSON.stringify({
+        name,
+        phoneNumber,
+        deliveryAddress,
+        userIpAddress,
+        products: req.body.products,
+        message: "Order Creation Attempt by User",
+        error: "Order Creation Attempt by User",
+      }),
+    });
+
+    if (tokenPayload?._id) {
+      user = await Users.findOne({ _id: tokenPayload._id });
+
+      if (user?.isSuspended || user?.isIpSuspended) {
+        // return res.status(400).json({ message: "You are suspended" });
+        console.log("suspended");
+      }
+    } else {
+      /*  const suspendedUser = await Users.findOne({
+        suspendedIpAddress: userIpAddress,
+      }); */
+      user = await Users.findOne({ mobileNumber: phoneNumber });
+
+      /* if (
+        user?.isSuspended ||
+        user?.isIpSuspended ||
+        (userIpAddress?.length && suspendedUser?.suspendedIpAddress?.length)
+      ) {
+        await AddNewHistory({
+          userId: user?._id,
+          title: "Error On Order Creation",
+          descriptions: JSON.stringify({
+            name,
+            phoneNumber,
+            deliveryAddress,
+            userIpAddress,
+            products: req.body.products,
+            message: "Failed to create new order",
+            error: "Suspended user tried to order",
+          }),
+        });
+        return res.status(400).json({ message: "You are suspended" });
+      } */
+
+      if (!user) {
+        const newUser = new Users({
+          name,
+          mobileNumber: phoneNumber,
+          email: email ?? "",
+          userName: phoneNumber,
+          deliveryAddress,
+          district,
+          division,
+          signUpMethod,
+          signUpBy,
+          zipCode,
+          userIpAddress: userIpAddress ?? "not-found",
+        });
+        user = await newUser.save();
+      }
+    }
+
+    const userId = user?._id;
+    const deliveryCharge = req.body?.delivery === "inside dhaka" ? 80 : 150;
+    const products: any[] = [];
+    let productPrice = 0;
+    let discount = 0;
+
+    const requestedProducts = req.body.products || [];
+
+    // Extract product IDs (assuming they may be either `id` or `_id`)
+    const productIdList = requestedProducts.map((p: any) => p.productId);
+
+    // Fetch all products in one query by `_id`
+    const dbProducts = await Product.find({
+      _id: { $in: productIdList },
+    });
+
+    // Convert array to a Map for faster lookup
+    const productMap = new Map(
+      dbProducts.map((product: SingleProductType) => [
+        product._id.toString(),
+        product,
+      ]),
+    );
+
+    // Loop through requested products
+    for (const product of requestedProducts) {
+      const singleProduct: any = productMap.get(product.productId);
+
+      if (!singleProduct) continue; // Skip if not found
+
+      productPrice += singleProduct.price * product.quantity;
+      discount +=
+        (singleProduct.price - singleProduct.discountPrice) * product.quantity;
+
+      products.push({
+        productId: singleProduct.id,
+        name: singleProduct.name,
+        size: singleProduct.size,
+        brand: singleProduct.brand,
+        price: singleProduct.price,
+        discountPrice: singleProduct.discountPrice,
+        buyingPrice: singleProduct.buyingPrice,
+        category: singleProduct.productCategory,
+        quantity: product.quantity,
+        image: singleProduct.mainImageUrl,
+      });
+
+      // Update availableQuantity and totalSold
+      await Product.findOneAndUpdate(
+        { _id: singleProduct._id },
+        {
+          $inc: {
+            availableQuantity: -Number(product.quantity),
+            totalSold: Number(product.quantity),
+          },
+        }
+      );
+    }
+
+    const totalPriceAmount =
+      productPrice +
+      deliveryCharge -
+      discount -
+      Number(adminDiscount ?? 0) -
+      Number(couponDiscount ?? 0);
+
+    const newOrderData = {
+      productPrice,
+      discount,
+      couponDiscount: couponDiscount ?? 0,
+      totalAmount: totalPriceAmount,
+      dueAmount: totalPriceAmount - Number(paidAmount ?? 0),
+      deliveryCharge,
+      paidAmount: paidAmount ?? 0,
+      orderId,
+      userId,
+      ...req.body,
+      products,
+      coupon: null,
+    };
+
+    const newOrder = await new Order(newOrderData).save();
+
+    // Handle coupon (if any)
+    if (req.body.coupon?.couponDetails) {
+      const couponDetails = await Coupon.findOne({
+        _id: req.body.coupon.couponDetails,
+      });
+
+      const generatedProfit =
+        couponDetails?.companyDiscountTypeForCollaborator === "FIXED"
+          ? couponDetails?.companyDiscountForCollaborator
+          : (
+              ((productPrice - discount) *
+                Number(couponDetails?.companyDiscountForCollaborator)) /
+              100
+            ).toFixed(2);
+
+      const couponData = {
+        couponDetails: req.body.coupon.couponDetails,
+        couponCreatorDetails: couponDetails.userDetails,
+        discount: couponDiscount ?? 0,
+        userDetails: userId,
+        orderDetails: newOrder._id,
+        totalOrderAmount: totalPriceAmount,
+        totalProductPrice: productPrice - discount,
+        generatedProfitOnAffiliate: generatedProfit,
+      };
+
+      const newCouponOrder = await new CouponOrder(couponData).save();
+
+      await Order.findOneAndUpdate({ orderId }, { coupon: newCouponOrder._id });
+    }
+
+    await IncreaseOrderSerial();
+
+    res.status(200).json({
+      message: "Order created successfully",
+      result: newOrderData,
+      status: true,
+    });
+
+    // Delete Incomplete Order if sessionId OR phoneNumber matches
+    if (sessionId || phoneNumber) {
+      await IncompleteOrders.findOneAndDelete({
+        $or: [
+          sessionId ? { sessionId } : null,
+          phoneNumber ? { phoneNumber } : null,
+        ].filter(Boolean),
+      });
+    }
+
+    // Send confirmation message
+    const messageData = {
+      phoneNumber: user.mobileNumber,
+      message: `Hi ${
+        isBengaliText(user?.name && user?.name?.split(" ")[0])
+          ? "Sir/Maam"
+          : user?.name?.split(" ")[0]
+      }\nYour order ${orderId.replace(
+        "GMK-",
+        ""
+      )} placed successfully on Bongoboti\nVisit: https://bongoboti.com\nFor Query Call: 01XXX-XXXXXX\nThank you`,
+      userId,
+    };
+
+    await SendMessageToSingleNumber(messageData);
+    // Update user stats
+    await Users.findOneAndUpdate(
+      { _id: userId },
+      {
+        $set: {
+          totalOrderCount: (user.totalOrderCount || 0) + 1,
+          totalOrderAmount: (user.totalOrderAmount || 0) + totalPriceAmount,
+          totalPendingOrderCount: (user.totalPendingOrderCount || 0) + 1,
+          totalPendingOrderAmount:
+            (user.totalPendingOrderAmount || 0) + totalPriceAmount,
+          mobileNumber: user.mobileNumber || phoneNumber,
+          deliveryAddress: user.deliveryAddress || deliveryAddress,
+          userIpAddress: user.userIpAddress || userIpAddress,
+        },
+      }
+    );
+
+    // Remove from cart (only for logged-in users)
+    if (tokenPayload?._id) {
+      const productsToRemove = req?.body?.products?.map(
+        (product: any) => product?.productId
+      );
+
+      await Cart.deleteMany({
+        userId: new mongoose.Types.ObjectId(userId),
+        productId: {
+          $in: productsToRemove.map(
+            (id: string) => new mongoose.Types.ObjectId(id)
+          ),
+        },
+      });
+
+      await Checkout.findOneAndDelete({ userId });
+    }
+    if (req.body.coupon?.couponDetails) {
+      // Check if order is linked to a CouponOrder
+      const couponOrder = await CouponOrder.findOne({
+        orderDetails: newOrder._id,
+      });
+
+      if (couponOrder && couponOrder.couponCreatorDetails) {
+        const affiliateEarning = await AffiliateUsers.findOne({
+          affiliateUser: couponOrder.couponCreatorDetails,
+        });
+
+        if (affiliateEarning) {
+          affiliateEarning.totalOrderCount += 1;
+          affiliateEarning.totalOrderAmount +=
+            Number(productPrice) - Number(discount);
+          affiliateEarning.totalPendingOrderCount += 1;
+          affiliateEarning.totalPendingEarning +=
+            couponOrder.generatedProfitOnAffiliate - couponOrder.discount;
+          await affiliateEarning.save();
+        }
+      }
+    }
+    sendSocketNotification({
+      title: `New Order Placed from ${req?.body?.createdFrom}`,
+      message: `${user?.name} placed an order of ${
+        productPrice + deliveryCharge - discount
+      } BDT and order id is ${orderId}`,
+    });
+  } catch (error: any) {
+    await AddNewHistory({
+      userId: user?._id,
+      title: "Error On Order Creation",
+      descriptions: JSON.stringify({
+        name,
+        phoneNumber,
+        deliveryAddress,
+        userIpAddress,
+        products: req.body.products,
+        message: "Failed to create new order",
+        error: error?.message,
+      }),
+    });
+    await resetOrderSerial(initialOrderNo);
+    res
+      .status(500)
+      .json({ message: "Failed to create order", error: error.message });
+  }
+};
+
+export const getOrderListByUserId: RequestHandler = async (req, res) => {
+  const { tokenPayload } = req.body;
+  const userId = tokenPayload?._id;
+
+  try {
+    const orderItems = await Order.find({
+      userId,
+    });
+
+    return res.status(200).json({
+      message: "Order list retrieved successfully",
+      results: orderItems,
+      success: true,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+export const getSingleOrderDetailsById: RequestHandler = async (req, res) => {
+  const { tokenPayload } = req.body;
+  const { orderId } = req.params;
+  const userId = tokenPayload?._id;
+  try {
+    const orderDetails = await Order.findOne({ orderId });
+
+    return res.status(200).json({
+      message: "Order details retrieved successfully",
+      result: orderDetails,
+      status: true,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+export const getSingleOrderDetailsToTrack: RequestHandler = async (
+  req,
+  res
+) => {
+  const { orderId, phone } = req.query;
+
+  try {
+    const orderDetails = await Order.findOne({ orderId, phoneNumber: phone });
+
+    return res.status(200).json({
+      message: "Order details retrieved successfully for track",
+      result: orderDetails,
+      status: true,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};

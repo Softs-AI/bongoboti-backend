@@ -1,0 +1,12 @@
+node_modules
+.eslintcache
+.env
+dist
+seo-audit
+
+# SEO audit output
+seo-audit/
+
+# SKU lookup output
+sku-lookup/
+.env.email.example

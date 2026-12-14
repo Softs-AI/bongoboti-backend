@@ -1,0 +1,15 @@
+services:
+  app:
+    image: ${DOCKER_USERNAME}/bongoboti-backend:latest
+    container_name: bongoboti-backend
+    restart: always
+    ports:
+      - "3003:5000"
+    env_file:
+      - .env
+    networks:
+      - web
+
+networks:
+  web:
+   external: true
