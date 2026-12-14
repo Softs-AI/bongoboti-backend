@@ -7,6 +7,11 @@ services:
     # (bongoboti-backend:5000) over the `web` network.
     env_file:
       - .env
+    environment:
+      # Pinned: Caddy proxies to bongoboti-backend:5000, so a PORT=5002 pasted
+      # from a local .env must not move the server to another port (-> 502).
+      - PORT=5000
+      - NODE_ENV=production
     networks:
       - web
 
