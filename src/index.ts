@@ -47,16 +47,29 @@ app.use(
 app.use("/v1/admin/ai", express.json({ limit: "1mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-const allowedOrigins = [
-  "http://localhost:5000",
-  "http://localhost:5173",
-  "http://localhost:5174",
-  "http://localhost:3000",
-  "http://localhost:3001",
-  "https://bongoboti.com",
-  "https://admin.bongoboti.com",
-  "https://blogs.bongoboti.com",
-];
+// Browser origins allowed to call the API. Hardcoded defaults cover local dev
+// and the production sites; CLIENT_BASE_URL / STOREFRONT_URL are added from the
+// env, and CORS_ORIGINS (comma-separated) can add more without a redeploy of code.
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      "http://localhost:5000",
+      "http://localhost:5173",
+      "http://localhost:5174",
+      "http://localhost:3000",
+      "http://localhost:3001",
+      "https://bongoboti.com",
+      "https://www.bongoboti.com",
+      "https://admin.bongoboti.com",
+      "https://blogs.bongoboti.com",
+      process.env.CLIENT_BASE_URL,
+      process.env.STOREFRONT_URL,
+      ...(process.env.CORS_ORIGINS ?? "").split(","),
+    ]
+      .map((o) => (o ?? "").trim().replace(/\/+$/, ""))
+      .filter(Boolean)
+  )
+);
 
 const corsOptions = {
   origin: (
@@ -69,7 +82,7 @@ const corsOptions = {
       callback(new Error("Not allowed by CORS")); // Reject the request
     }
   },
-  methods: "GET,HEAD,PUT,PATCH,POST,DELETE",
+  methods: "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS",
   credentials: true, // Allow cookies & auth headers
 };
 
@@ -91,11 +104,7 @@ const server = http.createServer(app);
 
 export const customSocketIo = new Server(server, {
   cors: {
-    origin: [
-      "http://localhost:5173",
-      "http://localhost:5174",
-      "https://admin.bongoboti.com",
-    ],
+    origin: allowedOrigins,
     methods: ["GET", "POST"],
   },
 });
