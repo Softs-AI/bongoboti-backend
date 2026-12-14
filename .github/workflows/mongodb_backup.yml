@@ -11,16 +11,25 @@ jobs:
     # Pinned: the MongoDB apt repo below is for Ubuntu 24.04 (noble).
     runs-on: ubuntu-24.04
 
-    env:
-      MONGO_URL: ${{ secrets.DATABASE }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-      AWS_REGION: ${{ secrets.S3_BUCKET_REGION }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET_NAME }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Load settings from APP_ENV_FILE secret
+        env:
+          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+        run: |
+          get() { printf '%s\n' "$APP_ENV_FILE" | grep -m1 "^$1=" | cut -d= -f2- | tr -d '\r'; }
+          set_env() {
+            val="$(get "$2")"
+            echo "::add-mask::$val"
+            echo "$1=$val" >> "$GITHUB_ENV"
+          }
+          set_env MONGO_URL DATABASE
+          set_env AWS_ACCESS_KEY_ID S3_ACCESS_KEY
+          set_env AWS_SECRET_ACCESS_KEY S3_SECRET_KEY
+          set_env AWS_REGION S3_BUCKET_REGION
+          set_env S3_BUCKET S3_BUCKET_NAME
 
       - name: Install MongoDB Database Tools
         # apt-key no longer exists on current Ubuntu; the repo key goes in a

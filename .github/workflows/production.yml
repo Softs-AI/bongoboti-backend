@@ -36,13 +36,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Copy docker-compose.yml to server
+      - name: Create env file from APP_ENV_FILE secret
+        env:
+          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+        run: printf '%s\n' "$APP_ENV_FILE" > app.env
+
+      - name: Copy docker-compose.yml and env file to server
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USERNAME }}
           password: ${{ secrets.SERVER_PASSWORD }}
-          source: "./docker-compose.yml"
+          source: "./docker-compose.yml,./app.env"
           target: "~/bongoboti-backend"
 
 
@@ -55,60 +60,9 @@ jobs:
           script: |
             cd ~/bongoboti-backend
 
-            # Create .env file with all environment variables
-            cat > .env << EOL
-            # Docker configuration
-
-            # Database configuration
-            DATABASE=${{ secrets.DATABASE }}
-            PORT=${{ secrets.PORT }}
-
-            # AWS S3 configuration
-            S3_ACCESS_KEY=${{ secrets.S3_ACCESS_KEY }}
-            S3_SECRET_KEY=${{ secrets.S3_SECRET_KEY }}
-            S3_BUCKET_NAME=${{ secrets.S3_BUCKET_NAME }}
-            S3_BUCKET_REGION=${{ secrets.S3_BUCKET_REGION }}
-
-            # Redis configuration
-            REDIS_ACCESS_KEY=${{ secrets.REDIS_ACCESS_KEY }}
-
-            # SMS Panel configuration
-            SMS_PANEL_API_KEY=${{ secrets.SMS_PANEL_API_KEY }}
-            SMS_PANEL_API_SECRET=${{ secrets.SMS_PANEL_API_SECRET }}
-            SMS_PANEL_SENDER_ID=${{ secrets.SMS_PANEL_SENDER_ID }}
-
-            # POS connection config
-            POS_BASE_URL=${{ secrets.POS_BASE_URL }}
-            POS_SHOP_ID=${{ secrets.POS_SHOP_ID }}
-            POS_API_KEY=${{ secrets.POS_API_KEY }}
-
-            # BKASH connection config
-            BKASH_USERNAME=${{ secrets.BKASH_USERNAME }}
-            BKASH_PASSWORD=${{ secrets.BKASH_PASSWORD }}
-            BKASH_APP_KEY=${{ secrets.BKASH_APP_KEY }}
-            BKASH_APP_SECRET=${{ secrets.BKASH_APP_SECRET }}
-            BKASH_BASE_URL=${{ secrets.BKASH_BASE_URL }}
-
-            # Base urls connection config
-            CLIENT_BASE_URL=${{ secrets.CLIENT_BASE_URL }}
-            BACKEND_BASE_URL=${{ secrets.BACKEND_BASE_URL }}
-            DOCKER_USERNAME=${{ secrets.DOCKER_USERNAME }}
-
-            # OpenAI (admin AI + Bongobotika assistant) — only the backend holds it
-            OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
-
-            # Shared key the storefront's server sends to forward visitor IP/login
-            GUARD_KEY_SSR_WEB=${{ secrets.GUARD_KEY_SSR_WEB }}
-            SMTP_PASS=${{ secrets.SMTP_PASS }}
-            SMTP_USER=${{ secrets.SMTP_USER }}
-
-            # Auth + integrations
-            JWT_SECRET_KEY=${{ secrets.JWT_SECRET_KEY }}
-            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
-            STOREFRONT_URL=${{ secrets.STOREFRONT_URL }}
-            PRODUCT_IMAGE_BASE_URL=${{ secrets.PRODUCT_IMAGE_BASE_URL }}
-            FIREBASE_SERVICE_ACCOUNT_BASE64=${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
-            EOL
+            # .env comes from the APP_ENV_FILE secret (copied as app.env)
+            mv -f app.env .env
+            chmod 600 .env
 
             # Restart application containers
             docker compose pull
