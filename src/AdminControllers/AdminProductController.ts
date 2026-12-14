@@ -237,13 +237,13 @@ export const addNewProduct: RequestHandler = async (req, res) => {
   try {
     let id = "";
     if (initialProductNo < 10) {
-      id = `GMK-P000${initialProductNo}`;
+      id = `BB-P000${initialProductNo}`;
     } else if (initialProductNo < 100) {
-      id = `GMK-P00${initialProductNo}`;
+      id = `BB-P00${initialProductNo}`;
     } else if (initialProductNo < 1000) {
-      id = `GMK-P0${initialProductNo}`;
+      id = `BB-P0${initialProductNo}`;
     } else {
-      id = `GMK-P${initialProductNo}`;
+      id = `BB-P${initialProductNo}`;
     }
 
     const isProductExist = await Product.findOne({

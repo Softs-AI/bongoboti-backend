@@ -149,7 +149,7 @@ const ASSISTANT_TOOLS = [
     function: {
       name: "show_products",
       description:
-        "Show product cards to the customer, with Add to cart and Buy now buttons. Pass the IDs (like 'GMK-P0022') of your best 1 to 4 picks, best first. Only IDs returned by search_products or get_product_details in this conversation turn are accepted. Call it once per reply, after you have chosen.",
+        "Show product cards to the customer, with Add to cart and Buy now buttons. Pass the IDs (like 'BB-P0022') of your best 1 to 4 picks, best first. Only IDs returned by search_products or get_product_details in this conversation turn are accepted. Call it once per reply, after you have chosen.",
       parameters: {
         type: "object",
         properties: {

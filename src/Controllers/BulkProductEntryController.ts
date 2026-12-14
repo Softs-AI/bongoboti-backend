@@ -11,7 +11,7 @@ export const productBulkEntryController: RequestHandler = async (req, res) => {
       const initialProductNo = await GetProductSerial();
       const convertedProducts = convertToProductSchemaFormat(fakeData[i]);
       const { id, ...restConvertedProducts } = convertedProducts;
-      const updatedId = `GMK-P0${initialProductNo}`;
+      const updatedId = `BB-P0${initialProductNo}`;
       const isProductExist = await Product.findOne({
         id: updatedId,
       });

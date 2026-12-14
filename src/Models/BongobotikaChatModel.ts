@@ -62,7 +62,7 @@ chatSessionSchema.index({ lastMessageAt: -1 });
 const productSnapshotSchema = new mongoose.Schema(
   {
     productId: { type: mongoose.Types.ObjectId, ref: "Product" },
-    /** The shop's own code, e.g. "GMK-P0606". */
+    /** The shop's own code, e.g. "BB-P0606". */
     code: { type: String, default: "" },
     slug: { type: String, default: "" },
     name: { type: String, default: "" },

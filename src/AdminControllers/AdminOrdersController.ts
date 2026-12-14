@@ -703,7 +703,7 @@ export const adminSendMessage: RequestHandler = async (req, res) => {
     const messageData = {
       phoneNumber: "01XXXXXXXXX",
       message:
-        "Thanks for your order on Bongoboti. Order id BGB-000111.",
+        "Thanks for your order on Bongoboti. Order id BB-000111.",
       userId: tokenPayload?._id,
     };
     const response = await SendMessageToSingleNumber(messageData);

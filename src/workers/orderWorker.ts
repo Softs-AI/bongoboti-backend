@@ -173,7 +173,7 @@ export const processOrderBackground = async (
           ? "Sir/Maam"
           : user?.name?.split(" ")[0]
       }
-Your order ${order.orderId.replace("GMK-", "")} placed successfully on Bongoboti
+Your order ${order.orderId.replace(/^[A-Z]+-/, "")} placed successfully on Bongoboti
 Track: https://bongoboti.com/track/${order.orderId}
 For Query Call: 01XXX-XXXXXX
 Thank you`,

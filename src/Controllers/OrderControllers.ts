@@ -88,13 +88,13 @@ export const createNewOrderUnified: RequestHandler = async (req, res) => {
     let isFound = true;
     let orderId = ``;
     while (isFound) {
-      orderId = `GMK-${generateSigDigitNumber(initialOrderNo)}`;
+      orderId = `BB-${generateSigDigitNumber(initialOrderNo)}`;
       const dbOrderNoDoc = await Order.findOne({ orderId });
       if (!dbOrderNoDoc) {
         isFound = false;
       } else {
         const totalOrderCount = await Order.countDocuments();
-        orderId = `GMK-${generateSigDigitNumber(totalOrderCount + 1)}`;
+        orderId = `BB-${generateSigDigitNumber(totalOrderCount + 1)}`;
         await IncreaseOrderSerialManually(totalOrderCount);
         isFound = false;
       }
