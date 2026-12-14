@@ -3,8 +3,8 @@ services:
     image: ${DOCKER_USERNAME}/bongoboti-backend:latest
     container_name: bongoboti-backend
     restart: always
-    ports:
-      - "3003:5000"
+    # No published host port: the host Caddy reaches this container by name
+    # (bongoboti-backend:5000) over the `web` network.
     env_file:
       - .env
     networks:
