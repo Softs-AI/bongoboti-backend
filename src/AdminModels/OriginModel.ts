@@ -8,8 +8,10 @@ export interface FirebaseTokenType {
 const originSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, unique: true },
-    title: { type: String, required: false, unique: true },
-    slug: { type: String, required: false, unique: true },
+    // title is display text only, so it is NOT unique (a unique title made a second
+    // region without a title fail with "title: null" duplicate key errors).
+    title: { type: String, required: false },
+    slug: { type: String, required: false, unique: true, sparse: true },
     metaTitle: {
       type: String,
       required: false,

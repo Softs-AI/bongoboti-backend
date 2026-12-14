@@ -1,6 +1,7 @@
 import { HttpStatusCode } from "axios";
 import { RequestHandler } from "express";
 import Origin from "../AdminModels/OriginModel";
+import { normalizeSlug } from "../Utils/TaxonomySync";
 
 export const adminGetAllOrigin: RequestHandler = async (req, res) => {
   try {
@@ -50,27 +51,47 @@ export const getSingleOriginDetailsBySlug: RequestHandler = async (
 };
 
 export const addNewOrigin: RequestHandler = async (req, res) => {
-  const { name } = req.body;
+  const body = req.body || {};
+  const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   try {
-    const isBannerExist = await Origin.findOne({
-      name,
-    });
-
-    if (isBannerExist) {
+    if (!name) {
       return res
-        .status(201)
-        .json({ message: "Origin is already in list with this id" });
+        .status(400)
+        .json({ message: "Region name is required", status: false });
     }
 
-    const newBanner = new Origin({
+    const slug = normalizeSlug(body.slug) || normalizeSlug(name);
+    if (!slug) {
+      return res
+        .status(400)
+        .json({ message: "Could not build a slug from this name", status: false });
+    }
+
+    const clash = await Origin.findOne({
+      $or: [{ name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }, { slug }],
+    });
+    if (clash) {
+      return res.status(409).json({
+        message: `Region "${clash.name}" already exists (slug: ${clash.slug || "-"})`,
+        status: false,
+      });
+    }
+
+    const newOrigin = new Origin({
       name,
+      title: String(body.title ?? "").trim() || name,
+      slug,
+      metaTitle: body.metaTitle,
+      metaDescription: body.metaDescription,
+      keywords: body.keywords,
+      imageAlt: body.imageAlt,
     });
 
-    await newBanner.save();
+    await newOrigin.save();
 
     res.status(201).json({
       message: "Origin added successfully",
-      result: newBanner,
+      result: newOrigin,
       status: true,
     });
   } catch (error: any) {
@@ -82,30 +103,54 @@ export const addNewOrigin: RequestHandler = async (req, res) => {
 
 export const adminUpdateSingleOrigin: RequestHandler = async (req, res) => {
   const { id } = req.params;
-  const updatedData = req.body; // Make sure updatedData is an object containing the fields to update
+  const updatedData = { ...(req.body || {}) };
 
   try {
-    const updateBrandRes = await Origin.findOneAndUpdate(
+    if (typeof updatedData.name === "string") {
+      updatedData.name = updatedData.name.trim().replace(/\s+/g, " ");
+    }
+    if (updatedData.slug !== undefined) {
+      updatedData.slug =
+        normalizeSlug(updatedData.slug) || normalizeSlug(updatedData.name);
+      if (!updatedData.slug) delete updatedData.slug;
+    }
+    if (updatedData.title !== undefined && !String(updatedData.title).trim()) {
+      updatedData.title = updatedData.name;
+      if (!updatedData.title) delete updatedData.title;
+    }
+    delete updatedData._id;
+
+    if (updatedData.slug) {
+      const clash = await Origin.findOne({ slug: updatedData.slug, _id: { $ne: id } });
+      if (clash) {
+        return res.status(409).json({
+          message: `Slug "${updatedData.slug}" is already used by "${clash.name}"`,
+          success: false,
+        });
+      }
+    }
+
+    const updated = await Origin.findOneAndUpdate(
       { _id: id },
       { $set: updatedData },
-      { new: true }
+      { new: true },
     );
 
-    if (updateBrandRes) {
+    if (updated) {
       return res.status(HttpStatusCode.Ok).json({
         success: true,
         message: "Origin updated successfully",
       });
-    } else {
-      return res.status(HttpStatusCode.NotFound).json({
-        success: false,
-        message: "No Origin found with the provided Brand ID",
-      });
     }
-  } catch (error) {
-    return res
-      .status(HttpStatusCode.InternalServerError)
-      .json({ success: false, message: "Internal server error", error });
+    return res.status(HttpStatusCode.NotFound).json({
+      success: false,
+      message: "No Origin found with the provided ID",
+    });
+  } catch (error: any) {
+    return res.status(HttpStatusCode.InternalServerError).json({
+      success: false,
+      message: error?.message || "Internal server error",
+    });
   }
 };
 
