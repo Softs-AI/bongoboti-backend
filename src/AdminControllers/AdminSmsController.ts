@@ -2,7 +2,10 @@ import axios from "axios";
 import { RequestHandler } from "express";
 import SmsHistory from "../AdminModels/SmsModel";
 import Users from "../Models/UserModels";
-import { SendMessageToSingleNumber } from "../Utils/SendMessage";
+import {
+  describeSmsFailure,
+  SendMessageToSingleNumber,
+} from "../Utils/SendMessage";
 import { isBengaliText } from "../Utils/isBanglaText";
 
 export const adminGetSmsInfo: RequestHandler = async (req, res) => {
@@ -32,7 +35,12 @@ export const adminSendSingleMessage: RequestHandler = async (req, res) => {
       message: message,
       userId: tokenPayload?._id,
     };
-    await SendMessageToSingleNumber(messageData);
+    const failure = describeSmsFailure(
+      await SendMessageToSingleNumber(messageData),
+    );
+    if (failure) {
+      return res.status(502).json({ message: failure, status: false });
+    }
 
     res.status(201).json({
       message: "Message Sent successfully",
@@ -88,11 +96,13 @@ export const adminSendCouponToLoyalCustomers: RequestHandler = async (
             : user?.name?.split(" ")[0]
         },\n\nHope you're doing well.\n\nAs a valued customer, we’d love to offer you something special.\n\nShop now: https://bongoboti.com\nUse code: ${couponCode}\nEnjoy an instant 5% discount on your next purchase.\n\nHappy Shopping!`;
 
-        await SendMessageToSingleNumber({
+        const response = await SendMessageToSingleNumber({
           phoneNumber: user.mobileNumber,
           message: personalizedMessage,
           userId: tokenPayload?._id,
         });
+        const failure = describeSmsFailure(response);
+        if (failure) throw new Error(failure);
         sentCount += 1;
       } catch (err: any) {
         errors.push(`${user.mobileNumber}: ${err.message}`);

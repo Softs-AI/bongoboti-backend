@@ -19,6 +19,7 @@ import AdminProductRoutes from "./AdminProductRoutes";
 import AdminProductTypesRoutes from "./AdminProductTypesRoutes";
 import AdminReelsRoutes from "./AdminReelsRoutes";
 import AdminReviewRoutes from "./AdminReviewRoutes";
+import AdminShopLocationRoutes from "./AdminShopLocationRoutes";
 import AdminShopSettingsRoutes from "./AdminShopSettingsRoutes";
 import AdminFabricRoutes from "./AdminFabricRoutes";
 import AdminOccasionRoutes from "./AdminOccasionRoutes";
@@ -41,6 +42,12 @@ import AdminSessionRoutes from "./AdminSessionRoutes";
 import AdminMetaCatalogRoutes from "./AdminMetaCatalogRoutes";
 import AdminAiRoutes from "./AdminAiRoutes";
 const router = Router();
+
+// Tells TokenVerify that a shopper login is not enough on these routes.
+router.use((req: any, _res, next) => {
+  req.isAdminApi = true;
+  next();
+});
 
 router.use("/admin", AdminAuthRoutes);
 router.use("/sessions", AdminSessionRoutes);
@@ -72,6 +79,7 @@ router.use("/coupons", AdminCouponRoutes);
 router.use("/affiliate", AdminAffiliateRoutes);
 router.use("/origin", AdminOriginRoutes);
 router.use("/review", AdminReviewRoutes);
+router.use("/shop-location", AdminShopLocationRoutes);
 router.use("/settings", AdminShopSettingsRoutes);
 router.use("/reels", AdminReelsRoutes);
 router.use("/special-offer", AdminSpecialOffersRoutes);

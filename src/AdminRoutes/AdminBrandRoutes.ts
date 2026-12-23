@@ -10,7 +10,7 @@ import { getAllBrands } from "../Controllers/BrandsController";
 const router = Router();
 
 router.get("/get-all", getAllBrands);
-router.post("/add-new", addNewBrand);
+router.post("/add-new", TokenVerify, AdminVerify, addNewBrand);
 router.patch(
   "/update/:brandId",
   TokenVerify,

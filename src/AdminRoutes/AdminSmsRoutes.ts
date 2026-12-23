@@ -19,8 +19,8 @@ router.post(
 );
 router.post(
   "/send-coupon-to-loyal-customers",
-  // TokenVerify,
-  // AdminVerify,
+  TokenVerify,
+  AdminVerify,
   adminSendCouponToLoyalCustomers,
 );
 

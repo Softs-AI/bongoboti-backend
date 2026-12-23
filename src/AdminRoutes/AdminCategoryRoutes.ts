@@ -10,7 +10,7 @@ import { getAllCategories } from "./CategoryControllers";
 const router = Router();
 
 router.get("/get-all", getAllCategories);
-router.post("/add-new", addNewCategory);
+router.post("/add-new", TokenVerify, AdminVerify, addNewCategory);
 router.patch(
   "/update/:categoryId",
   TokenVerify,

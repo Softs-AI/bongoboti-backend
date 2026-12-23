@@ -10,8 +10,8 @@ import AdminVerify from "../Middleware/adminVerify";
 const router = Router();
 
 router.get("/get-all", getAllSubCategories);
-router.post("/add-new", addNewSubCategory);
-router.patch("/update/:categoryId", adminUpdateSingleSubCategory);
+router.post("/add-new", TokenVerify, AdminVerify, addNewSubCategory);
+router.patch("/update/:categoryId", TokenVerify, AdminVerify, adminUpdateSingleSubCategory);
 router.delete(
   "/delete/:categoryId",
   TokenVerify,

@@ -125,6 +125,17 @@ export const readMongoHealth = async () => {
 
 /* --------------------------------- redis -------------------------------- */
 
+/** ioredis and BullMQ wait forever for a server that is down; the page can't. */
+const PROBE_TIMEOUT_MS = 2000;
+
+const withTimeout = <T>(work: Promise<T>, message: string): Promise<T> => {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), PROBE_TIMEOUT_MS);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+};
+
 export const readRedisHealth = async () => {
   const base = {
     key: "redis",
@@ -142,13 +153,16 @@ export const readRedisHealth = async () => {
     if (!RedisClient) return base;
 
     const startedAt = Date.now();
-    await RedisClient.ping();
+    await withTimeout(RedisClient.ping(), "Redis is not reachable");
     const responseTime = Date.now() - startedAt;
 
     let memoryUsed = "";
     let peakMemory = "";
     try {
-      const info: string = await RedisClient.info("memory");
+      const info: string = await withTimeout(
+        RedisClient.info("memory"),
+        "Redis is not reachable"
+      );
       memoryUsed = /used_memory_human:(.*)/.exec(info)?.[1]?.trim() ?? "";
       peakMemory = /used_memory_peak_human:(.*)/.exec(info)?.[1]?.trim() ?? "";
     } catch {
@@ -194,12 +208,15 @@ export const readQueueHealth = async () => {
     const { orderQueue } = require("../workers/orderQueue");
     if (!orderQueue) return base;
 
-    const counts = await orderQueue.getJobCounts(
-      "waiting",
-      "active",
-      "failed",
-      "delayed",
-      "completed"
+    const counts = await withTimeout<Record<string, number>>(
+      orderQueue.getJobCounts(
+        "waiting",
+        "active",
+        "failed",
+        "delayed",
+        "completed"
+      ),
+      "Queue is not reachable, check Redis"
     );
 
     const failed = counts.failed ?? 0;

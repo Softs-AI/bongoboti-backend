@@ -45,6 +45,14 @@ const userSchema = new mongoose.Schema(
     mobileNumber: { type: String, required: false, default: "" },
     otp: { type: String, required: false, default: "" },
     otpExpiresAt: { type: Date, required: false, default: null },
+    // Admin panel password reset. `select: false` keeps these out of every
+    // response that returns a whole user.
+    adminResetOtpHash: { type: String, select: false },
+    adminResetExpiresAt: { type: Date, select: false },
+    adminResetAttempts: { type: Number, select: false },
+    adminResetSentAt: { type: Date, select: false },
+    adminResetWindowStart: { type: Date, select: false },
+    adminResetSendCount: { type: Number, select: false },
     username: { type: String, required: false, default: "" },
     isSuspended: { type: Boolean, required: false, default: false },
     isIpSuspended: { type: Boolean, required: false, default: false },

@@ -32,7 +32,7 @@ router.get(
   AdminVerify,
   getOrderStatusSummary
 );
-router.get("/send-message", adminSendMessage);
+router.get("/send-message", TokenVerify, AdminVerify, adminSendMessage);
 router.get("/get-pdfs", TokenVerify, AdminVerify, adminGetBulkPdf);
 router.post("/generate-bulk", TokenVerify, AdminVerify, adminGenerateBulkPdf);
 router.get(

@@ -102,6 +102,13 @@ export const deleteProductImageFromAws = async (req: any, res: any) => {
   }
 };
 
+const BAD_CREDENTIALS = ["InvalidAccessKeyId", "SignatureDoesNotMatch"];
+
+const describeS3Error = (error: any, fallback: string) =>
+  BAD_CREDENTIALS.includes(error?.name)
+    ? "AWS S3 rejected the access key. Check S3_ACCESS_KEY and S3_SECRET_KEY on the server."
+    : fallback;
+
 // ---------- RECURSIVE FETCH ----------
 const listAllObjectsRecursive = async (
   prefix: string = ""
@@ -187,7 +194,10 @@ export const getAllFoldersAndFiles = async (req: any, res: any) => {
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ success: false, error: "Failed to list objects" });
+    res.status(500).json({
+      success: false,
+      message: describeS3Error(err, "Failed to list objects"),
+    });
   }
 };
 
@@ -245,7 +255,7 @@ export const getProductFiles = async (req: any, res: any) => {
     console.error("Error loading S3 files:", error);
     res.status(500).json({
       success: false,
-      error: "Failed to load files from S3 folder",
+      message: describeS3Error(error, "Failed to load files from S3 folder"),
     });
   }
 };

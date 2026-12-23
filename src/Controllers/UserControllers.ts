@@ -1,6 +1,7 @@
 import { HttpStatusCode } from "axios";
 import { RequestHandler } from "express";
 import Users from "../Models/UserModels";
+import { randomInt } from "crypto";
 import { generateJWTToken } from "../Utils/JWT";
 import Wishlist from "../Models/WishlistModels";
 import Cart from "../Models/CardModel";
@@ -428,7 +429,7 @@ export const sendOTP: RequestHandler = async (req, res) => {
       mobileNumber: mobileNumber,
     }).select("-password");
     if (isExist) {
-      const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      const newOtp = randomInt(100000, 1000000).toString();
       await SendMessageToSingleNumber({
         phoneNumber: isExist.mobileNumber,
         message: `Hi ${
@@ -437,6 +438,7 @@ export const sendOTP: RequestHandler = async (req, res) => {
             : isExist?.name?.split(" ")[0]
         }
 Your verification OTP for Bongoboti is ${newOtp}. It will expire in 10 minutes. For support, call 01XXX-XXXXXX. Thank you.`,
+        historyMessage: "Customer verification OTP (hidden)",
         userId: isExist._id,
       });
       await Users.findOneAndUpdate(

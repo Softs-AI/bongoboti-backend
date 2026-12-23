@@ -93,15 +93,48 @@ export const addNewCoupon: RequestHandler = async (req, res) => {
   }
 };
 
+const EDITABLE_COUPON_FIELDS = [
+  "couponCode",
+  "discountType",
+  "discountAmount",
+  "minimumOrderAmount",
+  "expiryDate",
+  "status",
+  "companyDiscountTypeForCollaborator",
+  "companyDiscountForCollaborator",
+];
+
 export const adminUpdateSingleCoupon: RequestHandler = async (req, res) => {
   const { couponId } = req.params;
-  const updatedData = req.body; // Make sure updatedData is an object containing the fields to update
+  const { user } = req.body;
+  // The body also carries the auth payload, so only known fields are written.
+  const updatedData: Record<string, unknown> = {};
+  EDITABLE_COUPON_FIELDS.forEach((field) => {
+    if (req.body[field] !== undefined) updatedData[field] = req.body[field];
+  });
 
   try {
+    if (updatedData.couponCode !== undefined) {
+      const sameCode = await Coupon.findOne({
+        couponCode: String(updatedData.couponCode),
+        _id: { $ne: couponId },
+      });
+      if (sameCode) {
+        return res.status(HttpStatusCode.Conflict).json({
+          success: false,
+          message: "Another coupon already uses this code",
+        });
+      }
+    }
+
+    // Collaborators only ever see their own coupons, so they edit only those.
+    const query: any = { _id: couponId };
+    if (user?.role === "collaborator") query.userDetails = user._id;
+
     const updateCouponRes = await Coupon.findOneAndUpdate(
-      { _id: couponId },
+      query,
       { $set: updatedData },
-      { new: true }
+      { new: true, runValidators: true }
     );
 
     if (updateCouponRes) {
@@ -112,7 +145,7 @@ export const adminUpdateSingleCoupon: RequestHandler = async (req, res) => {
     } else {
       return res.status(HttpStatusCode.NotFound).json({
         success: false,
-        message: "No Coupon found with the provided Brand ID",
+        message: "Coupon not found",
       });
     }
   } catch (error) {
@@ -135,7 +168,7 @@ export const adminDeleteCoupon: RequestHandler = async (req, res) => {
 
     await AddNewHistory({
       userId: tokenPayload?._id,
-      title: "Delete Brand",
+      title: "Delete Coupon",
       descriptions: `<strong>${deletedCoupon?.couponCode}</strong> Deleted from list`,
     });
 

@@ -17,6 +17,16 @@ const TokenVerify = async (req: any, res: any, next: any): Promise<void> => {
 
     const tokenPayload = await verifyToken(token);
 
+    // Only the admin login issues a sessionId. A storefront token of the same
+    // person (password, Google or SMS code) must not open the admin API.
+    if (req.isAdminApi && !tokenPayload?.sessionId) {
+      return res.status(401).json({
+        success: false,
+        message: "Session terminated",
+        error: { message: "session terminated" },
+      });
+    }
+
     if (tokenPayload?.sessionId) {
       const session = await AdminSession.findOne({
         sessionId: tokenPayload.sessionId,

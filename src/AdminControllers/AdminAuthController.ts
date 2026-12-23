@@ -44,9 +44,15 @@ export const verifyAdminUser: RequestHandler = async (req, res) => {
             title: "Log In",
             descriptions: `Logged In To Admin Panel from ${sessionContext.deviceName} (${sessionContext.browser}) - ${sessionContext.locationLabel}`,
           });
+          const {
+            password: _hash,
+            otp: _otp,
+            otpExpiresAt: _otpExpiresAt,
+            ...safeUser
+          } = isExist.toObject();
           res.status(201).json({
             message: "Admin verified",
-            userData: isExist,
+            userData: safeUser,
             token,
             sessionId: sessionContext.sessionId,
           });
@@ -105,7 +111,9 @@ export const makeNewAdmin: RequestHandler = async (req, res) => {
 export const getAdminList: RequestHandler = async (req, res) => {
   try {
     try {
-      const adminUsers = await Users.find({ role: { $ne: "user" } });
+      const adminUsers = await Users.find({ role: { $ne: "user" } }).select(
+        "-password -otp -otpExpiresAt"
+      );
       res.status(200).json({
         status: true,
         message: "Admin users list retrieved successfully",

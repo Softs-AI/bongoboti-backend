@@ -14,7 +14,7 @@
 import moment from "moment-timezone";
 import Users from "../Models/UserModels";
 import { isBengaliText } from "./isBanglaText";
-import { SendMessageToSingleNumber } from "./SendMessage";
+import { readGatewayStatus, SendMessageToSingleNumber } from "./SendMessage";
 
 /** Bangladesh Standard Time. UTC+6 year round — no daylight saving to track. */
 const TIMEZONE = "Asia/Dhaka";
@@ -69,22 +69,6 @@ export const buildTodaysBirthdayQuery = (today: moment.Moment) => {
     mobileNumber: { $nin: ["", null] },
     isSuspended: { $ne: true },
   };
-};
-
-/**
- * The SMS gateway answers HTTP 200 even when it refuses the message — a bad key
- * comes back as {"Status":"109","Text":"Invalid api key/secret key"}. Only
- * Status "0" ("ACCEPTD") means the message was really queued, so anything else
- * has to count as a failure or a rejected send would look delivered.
- */
-export const readGatewayStatus = (response: any): string | undefined => {
-  if (!response) return undefined;
-  if (typeof response === "object") return String(response.Status);
-  try {
-    return String(JSON.parse(response).Status);
-  } catch {
-    return undefined;
-  }
 };
 
 export interface BirthdayGreetingSummary {
