@@ -1,10 +1,12 @@
-import { lineProfit } from "../Utils/OrderProfit";
 import { RequestHandler } from "express";
 import moment from "moment-timezone";
-import Order, { OrderType, OrderedProductType } from "../Models/OrderModel";
-import { calculateMetricsForDate } from "../Utils/OrderSummeryCalculate";
-
-const TIMEZONE = "Etc/GMT-6";
+import {
+  REPORT_TIMEZONE as TIMEZONE,
+  dailyMetrics,
+  getSalesRows,
+  metricsFromRows,
+  productTotalsFromRows,
+} from "../Utils/SalesReport";
 
 interface DailyBreakdown {
   date: string;
@@ -28,7 +30,7 @@ interface PeriodReport {
   endDate: string;
   label: string;
   dayCount: number;
-  summary: ReturnType<typeof calculateMetricsForDate> & {
+  summary: ReturnType<typeof metricsFromRows> & {
     totalOrderedProducts: number;
     totalDeliveredProducts: number;
     totalProfitOnDeliveredProducts: number;
@@ -51,58 +53,24 @@ const buildPeriodReport = async (
   startDate: moment.Moment,
   endDate: moment.Moment
 ): Promise<PeriodReport> => {
-  const orders: any = await Order.find({
-    createdAt: { $gte: startDate.toDate(), $lte: endDate.toDate() },
-  }).select("_id createdAt orderStatus products totalAmount");
-
-  const dayCount = endDate.diff(startDate, "days") + 1;
-  const report: DailyBreakdown[] = [];
-
-  for (let i = 0; i < dayCount; i++) {
-    const currentDate = moment(startDate).add(i, "days").startOf("day");
-    const dateEnd = moment(currentDate).endOf("day");
-
-    const ordersForDate: any = orders.filter((order: any) =>
-      moment(order.createdAt).isBetween(currentDate, dateEnd, null, "[]")
-    );
-
-    report.push({
-      date: currentDate.format("YYYY-MM-DD"),
-      label: currentDate.format("D MMM YYYY"),
-      ...calculateMetricsForDate(ordersForDate),
-    });
-  }
-
-  const summary = calculateMetricsForDate(orders);
-
-  let totalOrderedProducts = 0;
-  let totalDeliveredProducts = 0;
-  let totalProfitOnDeliveredProducts = 0;
-
-  orders.forEach((order: OrderType) => {
-    order.products.forEach((product: OrderedProductType) => {
-      totalOrderedProducts += product.quantity;
-      if (
-        order.orderStatus === "Delivered" ||
-        order.orderStatus === "Confirmed"
-      ) {
-        totalDeliveredProducts += product.quantity;
-        totalProfitOnDeliveredProducts +=
-          lineProfit(order, product);
-      }
-    });
-  });
+  const rows = await getSalesRows(startDate.toDate(), endDate.toDate());
+  const report = dailyMetrics(rows, startDate, endDate).map(
+    ({ day, metrics }) => ({
+      date: day.format("YYYY-MM-DD"),
+      label: day.format("D MMM YYYY"),
+      ...metrics,
+    })
+  );
+  const summary = metricsFromRows(rows);
 
   return {
     startDate: startDate.format("YYYY-MM-DD"),
     endDate: endDate.format("YYYY-MM-DD"),
     label: `${startDate.format("D MMM")} - ${endDate.format("D MMM YYYY")}`,
-    dayCount,
+    dayCount: report.length,
     summary: {
       ...summary,
-      totalOrderedProducts,
-      totalDeliveredProducts,
-      totalProfitOnDeliveredProducts,
+      ...productTotalsFromRows(rows),
       averageOrderValue: summary.totalOrderCount
         ? summary.totalOrderAmount / summary.totalOrderCount
         : 0,
