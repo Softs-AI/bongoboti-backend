@@ -2,11 +2,9 @@
 import mongoose from "mongoose";
 // import { bullRedisConnection } from "./redisConnection";
 
-import AffiliateUsers from "../AdminModels/AffiliateUserModel";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Cart from "../Models/CardModel";
 import Checkout from "../Models/CheckoutModel";
-import CouponOrder from "../Models/CouponOrderModel";
 import Order from "../Models/OrderModel";
 import Users from "../Models/UserModels";
 import Wishlist from "../Models/WishlistModels";
@@ -46,7 +44,6 @@ export const processOrderBackground = async (
 ) => {
   const {
     mongoOrderId,
-    couponOrderId,
     userId,
     sessionId,
     phoneNumber,
@@ -100,25 +97,6 @@ export const processOrderBackground = async (
 
     /* 1️⃣ UPDATE USER STATS */
     await recalculateUserOrderStats(userId);
-
-    /* 2️⃣ HANDLE AFFILIATE (COUPON) */
-    if (couponOrderId) {
-      const couponOrder = await CouponOrder.findById(couponOrderId);
-      if (couponOrder?.couponCreatorDetails) {
-        const affiliate = await AffiliateUsers.findOne({
-          affiliateUser: couponOrder.couponCreatorDetails,
-        });
-        if (affiliate) {
-          affiliate.totalOrderCount += 1;
-          affiliate.totalOrderAmount += couponOrder.totalProductPrice;
-          affiliate.totalPendingOrderCount += 1;
-          affiliate.totalPendingEarning +=
-            Number(couponOrder.generatedProfitOnAffiliate || 0) -
-            Number(couponOrder.discount || 0);
-          await affiliate.save();
-        }
-      }
-    }
 
     /* 3️⃣ DELETE CART + CHECKOUT */
     await Cart.deleteMany({

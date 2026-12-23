@@ -5,11 +5,11 @@ import { IncreaseBrandSerial } from "../Controllers/SettingsController";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 
 export const getAllCoupons: RequestHandler = async (req, res) => {
-  const { tokenPayload } = req.body;
+  const { tokenPayload, user } = req.body;
   const { couponType } = req.query;
   const query: any = {};
-  // Optionally, if you want to filter orders by coupons created by the logged-in user
-  if (tokenPayload?._id && couponType && couponType === "only-me") {
+  // Collaborators only ever get their own coupons.
+  if (couponType === "only-me" || user?.role === "collaborator") {
     query.userDetails = tokenPayload?._id;
   }
   try {
@@ -58,8 +58,14 @@ export const getSingleCouponDetailsByCode: RequestHandler = async (
   }
 };
 
+/** The commission a coupon pays its owner; the owner must not set it. */
+const COMMISSION_FIELDS = [
+  "companyDiscountTypeForCollaborator",
+  "companyDiscountForCollaborator",
+];
+
 export const addNewCoupon: RequestHandler = async (req, res) => {
-  const { tokenPayload } = req.body;
+  const { tokenPayload, user } = req.body;
   try {
     const isCouponExist = await Coupon.findOne({
       couponCode: req.body.couponCode,
@@ -72,10 +78,12 @@ export const addNewCoupon: RequestHandler = async (req, res) => {
     }
 
     // Create a new Coupon instance
-    const newCoupon = new Coupon({
-      userDetails: tokenPayload?._id,
-      ...req.body,
-    });
+    const couponData = { userDetails: tokenPayload?._id, ...req.body };
+    if (user?.role === "collaborator") {
+      couponData.userDetails = tokenPayload._id;
+      COMMISSION_FIELDS.forEach((field) => delete couponData[field]);
+    }
+    const newCoupon = new Coupon(couponData);
 
     // Save the new Coupon to the database
     await newCoupon.save();
@@ -100,8 +108,7 @@ const EDITABLE_COUPON_FIELDS = [
   "minimumOrderAmount",
   "expiryDate",
   "status",
-  "companyDiscountTypeForCollaborator",
-  "companyDiscountForCollaborator",
+  ...COMMISSION_FIELDS,
 ];
 
 export const adminUpdateSingleCoupon: RequestHandler = async (req, res) => {
@@ -110,6 +117,8 @@ export const adminUpdateSingleCoupon: RequestHandler = async (req, res) => {
   // The body also carries the auth payload, so only known fields are written.
   const updatedData: Record<string, unknown> = {};
   EDITABLE_COUPON_FIELDS.forEach((field) => {
+    if (user?.role === "collaborator" && COMMISSION_FIELDS.includes(field))
+      return;
     if (req.body[field] !== undefined) updatedData[field] = req.body[field];
   });
 
@@ -157,10 +166,11 @@ export const adminUpdateSingleCoupon: RequestHandler = async (req, res) => {
 
 export const adminDeleteCoupon: RequestHandler = async (req, res) => {
   const { couponId } = req.params;
-  const { tokenPayload } = req.body;
+  const { tokenPayload, user } = req.body;
   try {
-    // Check if the product with the specified ID exists
-    const deletedCoupon = await Coupon.findOne({ _id: couponId });
+    const query: any = { _id: couponId };
+    if (user?.role === "collaborator") query.userDetails = user._id;
+    const deletedCoupon = await Coupon.findOne(query);
 
     if (!deletedCoupon) {
       return res.status(404).json({ message: "Coupon not found" });

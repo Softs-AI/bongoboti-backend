@@ -1,7 +1,5 @@
 import { RequestHandler } from "express";
-import AffiliateUsers from "../AdminModels/AffiliateUserModel";
 import BulkPdf from "../AdminModels/BuldPdfModel";
-import CouponOrder from "../Models/CouponOrderModel";
 import Order, { OrderedProductType } from "../Models/OrderModel";
 import Product, { SingleProductType } from "../Models/ProductsModel";
 import Users from "../Models/UserModels";
@@ -307,63 +305,6 @@ export const adminUpdateOrderStatus: RequestHandler = async (req, res) => {
 
     // Customer stats are rebuilt from their orders, so they can't drift.
     await recalculateUserOrderStats(order.userId);
-
-    if (
-      newStatus === "Delivered" ||
-      newStatus === "Cancelled" ||
-      newStatus === "Delivery Failed" ||
-      newStatus === "Duplicate Order"
-    ) {
-      // Check if order is linked to a CouponOrder
-      const couponOrder = await CouponOrder.findOne({
-        orderDetails: order._id,
-      });
-
-      if (couponOrder && couponOrder.couponCreatorDetails) {
-        const affiliateEarning = await AffiliateUsers.findOne({
-          affiliateUser: couponOrder.couponCreatorDetails,
-        });
-
-        if (newStatus === "Delivered") {
-          if (affiliateEarning) {
-            affiliateEarning.totalDeliveredOrderCount += 1;
-            affiliateEarning.totalDeliveredOrderAmount +=
-              Number(order.productPrice) - Number(order.discount);
-            affiliateEarning.totalEarning +=
-              couponOrder.generatedProfitOnAffiliate || 0;
-            affiliateEarning.withdrawAbleAmount +=
-              couponOrder.generatedProfitOnAffiliate - couponOrder.discount ||
-              0;
-            affiliateEarning.totalGivenDiscountToCustomer +=
-              couponOrder.discount || 0;
-            affiliateEarning.totalPendingOrderCount -= 1;
-            affiliateEarning.totalPendingEarning -=
-              couponOrder.generatedProfitOnAffiliate - couponOrder.discount;
-          }
-        }
-        if (newStatus === "Cancelled" || newStatus === "Duplicate Order") {
-          if (affiliateEarning) {
-            affiliateEarning.totalPendingOrderCount -= 1;
-            affiliateEarning.totalPendingEarning -=
-              couponOrder.generatedProfitOnAffiliate - couponOrder.discount;
-            affiliateEarning.totalCancelledOrderCount += 1;
-            affiliateEarning.totalCancelledOrderAmount +=
-              couponOrder.generatedProfitOnAffiliate;
-          }
-        }
-        if (newStatus === "Delivery Failed") {
-          if (affiliateEarning) {
-            affiliateEarning.totalPendingOrderCount -= 1;
-            affiliateEarning.totalPendingEarning -=
-              couponOrder.generatedProfitOnAffiliate - couponOrder.discount;
-            affiliateEarning.totalReturnedOrderCount += 1;
-            affiliateEarning.totalReturnedOrderAmount +=
-              couponOrder.generatedProfitOnAffiliate;
-          }
-        }
-        await affiliateEarning?.save();
-      }
-    }
 
     await AddNewHistory({
       userId: tokenPayload?._id,
