@@ -3,6 +3,10 @@ import {
   getAnalyticsData,
   getOverallCountForDashboard,
 } from "../AdminControllers/AdminDashboardController";
+import {
+  getSalesInsights,
+  getStoreInsights,
+} from "../AdminControllers/DashboardInsightsController";
 import { getOrdersComparisonReport } from "../AdminControllers/OrderComparisonController";
 import {
   getOrdersListForDateRange,
@@ -21,6 +25,8 @@ const router = Router();
 
 router.get("/counts", TokenVerify, AdminVerify, getOverallCountForDashboard);
 router.get("/overview", TokenVerify, AdminVerify, getAnalyticsData);
+router.get("/sales-insights", TokenVerify, AdminVerify, getSalesInsights);
+router.get("/store-insights", TokenVerify, AdminVerify, getStoreInsights);
 router.get("/orders-summery", TokenVerify, AdminVerify, getOrdersSummery);
 router.get(
   "/todays-orders-summery",
