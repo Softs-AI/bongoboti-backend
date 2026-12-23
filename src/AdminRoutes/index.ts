@@ -41,6 +41,7 @@ import AdminSessionRoutes from "./AdminSessionRoutes";
 
 import AdminMetaCatalogRoutes from "./AdminMetaCatalogRoutes";
 import AdminAiRoutes from "./AdminAiRoutes";
+import AdminAssistantRoutes from "./AdminAssistantRoutes";
 const router = Router();
 
 // Tells TokenVerify that a shopper login is not enough on these routes.
@@ -90,4 +91,5 @@ router.use("/search-queries", AdminSearchQueryRoutes);
 router.use("/bongobotika-chats", AdminBongobotikaChatRoutes);
 router.use("/meta-catalog", AdminMetaCatalogRoutes);
 router.use("/ai", AdminAiRoutes);
+router.use("/assistant", AdminAssistantRoutes);
 export default router;
