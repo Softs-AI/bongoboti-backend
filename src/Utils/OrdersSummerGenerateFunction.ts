@@ -116,7 +116,7 @@ export const calculateProductMetrics = (
       const {
         productId: currentProductId,
         name,
-        size,
+        variantLabel,
         image,
         price,
         discountPrice,
@@ -132,7 +132,7 @@ export const calculateProductMetrics = (
         productQuantities[currentProductId] = {
           productId: currentProductId,
           name,
-          size,
+          variantLabel,
           image,
           category,
           totalQuantity: 0,
@@ -169,13 +169,13 @@ export const calculateProductSizeBreakdown = (
   orders: OrderType[],
   productId: string
 ) => {
-  const sizeMetrics: any = {};
+  const variantMetrics: any = {};
 
   orders.forEach((order) => {
     order.products.forEach((product) => {
       const {
         productId: currentProductId,
-        size,
+        variantLabel,
         price,
         discountPrice,
         buyingPrice,
@@ -184,10 +184,10 @@ export const calculateProductSizeBreakdown = (
 
       if (currentProductId !== productId) return;
 
-      const key = size || "-";
-      if (!sizeMetrics[key]) {
-        sizeMetrics[key] = {
-          size: key,
+      const key = variantLabel || "-";
+      if (!variantMetrics[key]) {
+        variantMetrics[key] = {
+          variantLabel: key,
           totalQuantity: 0,
           totalRevenue: 0,
           totalDiscountedRevenue: 0,
@@ -195,15 +195,15 @@ export const calculateProductSizeBreakdown = (
         };
       }
 
-      sizeMetrics[key].totalQuantity += quantity;
-      sizeMetrics[key].totalRevenue += price * quantity;
-      sizeMetrics[key].totalDiscountedRevenue += discountPrice * quantity;
-      sizeMetrics[key].totalProfit +=
+      variantMetrics[key].totalQuantity += quantity;
+      variantMetrics[key].totalRevenue += price * quantity;
+      variantMetrics[key].totalDiscountedRevenue += discountPrice * quantity;
+      variantMetrics[key].totalProfit +=
         lineProfit(order, product);
     });
   });
 
-  return Object.values(sizeMetrics).sort(
+  return Object.values(variantMetrics).sort(
     (a: any, b: any) => b.totalQuantity - a.totalQuantity
   );
 };

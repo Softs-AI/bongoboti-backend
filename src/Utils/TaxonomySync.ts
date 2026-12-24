@@ -3,6 +3,9 @@ import Category from "../Models/CategoriesModel";
 import Product from "../Models/ProductsModel";
 import ProductType from "../Models/ProductTypeModel";
 import SubCategory from "../Models/SubCategoriesModel";
+import { normalizeSlug } from "./slug";
+
+export { normalizeSlug };
 
 /**
  * Products copy their brand / category / product type (name + slug) onto
@@ -13,16 +16,6 @@ import SubCategory from "../Models/SubCategoriesModel";
  * helpers keep the copies in step and remember the old slug so the old URL
  * redirects instead of 404-ing.
  */
-
-/** "  Dr.Melaxin " / "-drmelaxin" / "Hair & Body" -> "drmelaxin", "hair-body". */
-export const normalizeSlug = (value: unknown): string =>
-  String(value ?? "")
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/['’.]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 /** Cleans name/slug on an incoming create or update body (in place). */
 export const cleanTaxonomyBody = (body: any) => {

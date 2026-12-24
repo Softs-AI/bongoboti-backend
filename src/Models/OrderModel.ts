@@ -11,9 +11,9 @@ const productSchema = new mongoose.Schema({
     type: String,
     required: true,
   },
-  size: {
+  variantLabel: {
     type: String,
-    required: true,
+    required: false,
   },
   image: {
     type: String,
@@ -330,7 +330,7 @@ export default Order;
 export interface OrderedProductType {
   productId: string;
   name: string;
-  size: string;
+  variantLabel: string;
   image: string;
   price: number;
   discountPrice: number;

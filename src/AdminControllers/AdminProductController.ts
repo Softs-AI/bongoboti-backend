@@ -1,3 +1,6 @@
+import { attributeClauses, optionKey } from "../Utils/attributeUtils";
+import { getAttributes } from "../Utils/attributeStore";
+import { present } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import Product, { SingleProductType } from "../Models/ProductsModel";
 import {
@@ -38,9 +41,7 @@ const buildAdminProductFilter = (query: any) => {
     productCategory,
     productType,
     showInHome,
-    occasion,
     brand,
-    fabric,
     isTopSelling,
     isFeatured,
     isCombo,
@@ -53,10 +54,7 @@ const buildAdminProductFilter = (query: any) => {
   if (productCategory) filter.categorySlug = productCategory;
   if (productType)
     filter.productType = new RegExp(productType?.toString(), "i");
-  if (occasion) filter.occasion = new RegExp(occasion?.toString(), "i");
   if (brand) filter.brandSlug = new RegExp(brand?.toString(), "i");
-  if (fabric)
-    filter.fabric = new RegExp(fabric?.toString(), "i");
   if (isTopSelling) filter.isTopSelling = isTopSelling;
   if (isFeatured) filter.isFeatured = isFeatured;
   if (isCombo) filter.isCombo = isCombo;
@@ -76,6 +74,8 @@ export const getAdminProductList: RequestHandler = async (req, res) => {
   const skip = (Number(page) - 1) * Number(size);
   // Construct the filter object based on query parameters
   const filter: any = buildAdminProductFilter(req.query);
+  const clauses = attributeClauses(req.query, await getAttributes());
+  if (clauses.length) filter.$and = clauses;
   if (typeof stock === "string" && STOCK_FILTERS[stock]) {
     filter.availableQuantity = STOCK_FILTERS[stock];
   }
@@ -86,7 +86,7 @@ export const getAdminProductList: RequestHandler = async (req, res) => {
       .skip(skip)
       .limit(Number(size))
       .select(
-        "-productDescription -ingredients -relatedProducts -images -reviewImages -banglaDescription -howToUse -occasion -fabric -details",
+        "-productDescription -relatedProducts -images -reviewImages -banglaDescription -howToUse -details",
       );
 
     res.status(200).json({
@@ -190,17 +190,17 @@ export const getAdminSingleProductDetails: RequestHandler = async (req, res) => 
       .populate({
         path: "linkedProduct",
         select:
-          "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+          "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
       })
       .populate({
         path: "relatedProducts",
         select:
-          "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+          "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
       })
       .populate({
         path: "variants",
         select:
-          "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+          "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
       });
 
     if (!productDetails) {
@@ -212,7 +212,7 @@ export const getAdminSingleProductDetails: RequestHandler = async (req, res) => 
     return res.status(HttpStatusCode.Ok).json({
       success: true,
       message: "Product Details retrieve By Order No Successful",
-      result: productDetails,
+      result: await present(productDetails),
     });
   } catch (error) {
     return res
@@ -619,9 +619,7 @@ export const getAdminProductListForExport: RequestHandler = async (req, res) => 
     productCategory,
     productType,
     showInHome,
-    occasion,
     brand,
-    fabric,
     isTopSelling,
     isFeatured,
     isCombo,
@@ -641,10 +639,7 @@ export const getAdminProductListForExport: RequestHandler = async (req, res) => 
     filter.categorySlug = new RegExp(productCategory?.toString(), "i");
   if (productType)
     filter.productType = new RegExp(productType?.toString(), "i");
-  if (occasion) filter.occasion = new RegExp(occasion?.toString(), "i");
   if (brand) filter.brandSlug = new RegExp(brand?.toString(), "i");
-  if (fabric)
-    filter.fabric = new RegExp(fabric?.toString(), "i");
   if (isTopSelling) filter.isTopSelling = isTopSelling;
   if (isFeatured) filter.isFeatured = isFeatured;
   if (isCombo) filter.isCombo = isCombo;
@@ -660,6 +655,8 @@ export const getAdminProductListForExport: RequestHandler = async (req, res) => 
       filter.availableQuantity = { $lte: 0 }; // Items with availableQuantity less than 5
     }
   }
+  const clauses = attributeClauses(req.query, await getAttributes());
+  if (clauses.length) filter.$and = clauses;
   try {
     // Fetch total count of products based on the filter
     const totalCount = await Product.countDocuments(filter);
@@ -705,5 +702,179 @@ export const getAdminProductComparisonReport: RequestHandler = async (
     res
       .status(500)
       .json({ message: "Failed to get product list", error: error.message });
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/*                         Generate variants                           */
+/* -------------------------------------------------------------------------- */
+
+const formatProductId = (serial: number) =>
+  `BB-P${String(serial).padStart(4, "0")}`;
+
+const slugifyName = (name: string) =>
+  name
+    .trim()
+    .replace(/ /g, "-")
+    .replace(/[^a-zA-Z0-9-]/g, "")
+    .toLowerCase()
+    .replace(/-+/g, "-");
+
+/** The slug is the storefront URL, so a clone must never reuse one. */
+const uniqueSlug = async (base: string) => {
+  let slug = base;
+  for (let attempt = 2; await Product.exists({ slug }); attempt++) {
+    slug = `${base}-${attempt}`;
+  }
+  return slug;
+};
+
+/** Bookkeeping and per-item identity that a clone must not inherit. */
+const NOT_COPIED = [
+  "_id",
+  "__v",
+  "id",
+  "sku",
+  "posProductId",
+  "createdAt",
+  "updatedAt",
+  "variants",
+  "reviewImages",
+] as const;
+
+/**
+ * Clones a product once per chosen value of one attribute (say, one per colour)
+ * and joins the copies into a single variant group, so the storefront shows
+ * them as one picker.
+ *
+ * A value the group already has is skipped, never duplicated or overwritten:
+ * that product carries its own stock and sales.
+ */
+export const generateVariants: RequestHandler = async (req, res) => {
+  const { tokenPayload, attributeId, baseValueId, variants } = req.body;
+  const { productId } = req.params;
+  const refuse = (status: number, message: string) =>
+    res.status(status).json({ success: false, message });
+
+  try {
+    const attribute = (await getAttributes()).find((a) => a._id === String(attributeId));
+    if (!attribute) return refuse(HttpStatusCode.BadRequest, "Pick an attribute");
+    const valueOf = new Map(attribute.values.map((v) => [v._id, v]));
+
+    const requested: { valueId: string; availableQuantity: number; imageUrl: string }[] = (
+      Array.isArray(variants) ? variants : []
+    )
+      .map((item: any) => ({
+        valueId: String(item?.valueId ?? ""),
+        availableQuantity: Math.max(0, Math.floor(Number(item?.availableQuantity) || 0)),
+        imageUrl: String(item?.imageUrl ?? "").trim(),
+      }))
+      .filter((item) => valueOf.has(item.valueId));
+    if (!requested.length) return refuse(HttpStatusCode.BadRequest, "Add at least one value");
+
+    const source: any = await Product.findOne({ id: productId })
+      .populate({ path: "variants", select: "optionIds" })
+      .lean();
+    if (!source) return refuse(HttpStatusCode.NotFound, "Product Not Found");
+
+    /** A product's ids with this attribute's values replaced by `valueId`. */
+    const withValue = (valueId: string) => [
+      ...(source.optionIds ?? []).map(String).filter((id: string) => !valueOf.has(id)),
+      valueId,
+    ];
+
+    // The original needs its own value too, or it has nothing to be told apart by.
+    if (valueOf.has(String(baseValueId))) {
+      source.optionIds = withValue(String(baseValueId));
+      await Product.updateOne({ _id: source._id }, { $set: { optionIds: source.optionIds } });
+    }
+
+    // A combination is taken, not a single value: Red/M leaves Blue/M free.
+    const taken = new Set<string>(
+      [source, ...(source.variants ?? [])].map((p: any) => optionKey(p?.optionIds)),
+    );
+
+    const created: { _id: string; id: string; name: string }[] = [];
+    const skipped: string[] = [];
+    let failure: string | undefined;
+
+    for (const { valueId, availableQuantity, imageUrl } of requested) {
+      const label = valueOf.get(valueId)!.name;
+      const combination = optionKey(withValue(valueId));
+      if (taken.has(combination)) {
+        skipped.push(label);
+        continue;
+      }
+      taken.add(combination);
+
+      try {
+        const serial = await GetProductSerial();
+        const name = `${source.name} - ${label}`;
+        const clone: Record<string, unknown> = { ...source };
+        NOT_COPIED.forEach((field) => delete clone[field]);
+
+        const copy = new Product({
+          ...clone,
+          id: formatProductId(serial),
+          name,
+          slug: await uniqueSlug(slugifyName(name)),
+          optionIds: withValue(valueId),
+          // A variant's own photo replaces the original's, whose gallery shows
+          // a different one. Without one the original's photos are kept.
+          ...(imageUrl ? { mainImageUrl: imageUrl, images: [imageUrl] } : {}),
+          availableQuantity,
+          // Stock-driven: a variant with none in hand is not offered until it
+          // is restocked, and it is not pushed onto the homepage on its own.
+          isAvailable: availableQuantity > 0,
+          isPreOrder: false,
+          showInHome: false,
+          totalSold: 0,
+          rating: 0,
+          reviewCount: 0,
+          variants: [],
+        });
+        await copy.save();
+        await IncreaseProductSerial();
+        created.push({ _id: copy._id.toString(), id: copy.id, name: copy.name });
+      } catch (error: any) {
+        failure = error.message;
+        break;
+      }
+    }
+
+    if (created.length) {
+      const existingIds: string[] = (source.variants ?? []).map((v: any) =>
+        String(v?._id ?? v),
+      );
+      await syncProductVariants(
+        source._id.toString(),
+        [...existingIds, ...created.map((item) => item._id)],
+        [],
+      );
+      [source._id, ...created.map((item) => item._id)].forEach(
+        queueMetaProductSync,
+      );
+      await AddNewHistory({
+        userId: tokenPayload?._id,
+        title: "Generated Variants",
+        descriptions: `Generated ${created.length} variant(s) for <strong>${source.name}</strong>: ${created
+          .map((item) => item.name)
+          .join(", ")}`,
+      });
+    }
+
+    return res.status(failure ? 500 : 201).json({
+      success: !failure,
+      message: failure
+        ? `Stopped after ${created.length} variant(s): ${failure}`
+        : `${created.length} variant(s) created`,
+      result: { created, skipped },
+    });
+  } catch (error: any) {
+    return res.status(HttpStatusCode.InternalServerError).json({
+      success: false,
+      message: "Failed to generate variants",
+      error: error.message,
+    });
   }
 };

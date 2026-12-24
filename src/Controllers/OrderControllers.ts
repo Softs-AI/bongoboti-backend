@@ -1,3 +1,4 @@
+import { labelsFor } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import { Types } from "mongoose";
 import Coupon from "../AdminModels/CouponModel";
@@ -238,6 +239,8 @@ export const createNewOrderUnified: RequestHandler = async (req, res) => {
       ]),
     );
 
+    const labels = await labelsFor(dbProducts);
+
     // Loop through requested products
     for (const product of requestedProducts) {
       const singleProduct: any = productMap.get(product.productId);
@@ -251,7 +254,7 @@ export const createNewOrderUnified: RequestHandler = async (req, res) => {
       products.push({
         productId: singleProduct.id,
         name: singleProduct.name,
-        size: singleProduct.size,
+        variantLabel: labels.get(String(singleProduct._id)) ?? "",
         brand: singleProduct.brand,
         price: singleProduct.price,
         discountPrice: singleProduct.discountPrice,

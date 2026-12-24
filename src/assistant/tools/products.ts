@@ -1,5 +1,6 @@
 import { AdminApiError } from "../adminApiClient";
-import { brandFields, categoryFields, optionFields, readProduct } from "./lookups";
+import { brandFields, categoryFields, optionFields,
+  type AttributeArg, readProduct } from "./lookups";
 import {
   confirmation,
   imageKeysSchema,
@@ -14,7 +15,7 @@ import {
 import { PRODUCT_ID_PATTERN } from "./read";
 
 /**
- * Creating a product and editing its text, pictures and saree details. Price,
+ * Creating a product and editing its text, pictures and attributes. Price,
  * stock, visibility and category changes are in bulk.ts (update_products).
  * Nothing is made up: a missing value is a schema error, so the agent asks.
  */
@@ -26,6 +27,14 @@ const optionNames = {
   maxItems: 12,
   uniqueItems: true,
   items: { type: "string", minLength: 1, maxLength: 60, pattern: "\\S" },
+};
+const attributeArgs = {
+  type: "array",
+  maxItems: 20,
+  items: {
+    ...objectSchema({ attribute: { type: "string", minLength: 1, maxLength: 60 }, values: optionNames }),
+    required: ["attribute", "values"],
+  },
 };
 const optionName = { type: "string", minLength: 1, maxLength: 60, pattern: "\\S" };
 
@@ -59,10 +68,7 @@ type CreateArgs = {
   slug?: string;
   stock?: number;
   isActive?: boolean;
-  occasions?: string[];
-  fabrics?: string[];
-  origin?: string;
-  size?: string;
+  attributes?: AttributeArg[];
   sku?: string;
 };
 
@@ -72,10 +78,7 @@ type UpdateArgs = {
   description?: string;
   imageKeys?: string[];
   brand?: string;
-  occasions?: string[];
-  fabrics?: string[];
-  origin?: string;
-  size?: string;
+  attributes?: AttributeArg[];
   sku?: string;
 };
 
@@ -83,7 +86,7 @@ export const productTools = [
   writeTool<CreateArgs>({
     name: "create_product",
     description:
-      "Create a new product. Ask the user for the name, price, cost price (buyingPrice), brand and category, and for at least one uploaded photo (imageKeys); never invent those. You may write the description yourself from what they told you. categoryId is the number from list_categories; brand, occasions, fabrics and origin are names from list_catalog_options. The product starts hidden with 0 stock unless isActive and stock are given.",
+      "Create a new product. Ask the user for the name, price, cost price (buyingPrice), brand and category, and for at least one uploaded photo (imageKeys); never invent those. You may write the description yourself from what they told you. categoryId is the number from list_categories; brand and attributes are names from list_catalog_options. The product starts hidden with 0 stock unless isActive and stock are given.",
     permissions: ["products.create"],
     schema: {
       ...objectSchema({
@@ -98,10 +101,7 @@ export const productTools = [
         slug: slugSchema,
         stock: { type: "integer", minimum: 0, maximum: 1_000_000 },
         isActive: { type: "boolean" },
-        occasions: optionNames,
-        fabrics: optionNames,
-        origin: optionName,
-        size: optionName,
+        attributes: attributeArgs,
         sku: optionName,
       }),
       required: ["name", "price", "buyingPrice", "categoryId", "brand", "imageKeys", "description"],
@@ -120,7 +120,7 @@ export const productTools = [
       const [category] = await Promise.all([
         categoryFields(ctx, args.categoryId),
         brandFields(ctx, args.brand),
-        optionFields(ctx, args),
+        optionFields(ctx, args.attributes),
       ]);
       return { items: [{ title: args.name, detail: `ক্যাটাগরি: ${category.productCategory}` }] };
     },
@@ -128,7 +128,7 @@ export const productTools = [
       const [category, brand, options] = await Promise.all([
         categoryFields(ctx, args.categoryId),
         brandFields(ctx, args.brand),
-        optionFields(ctx, args),
+        optionFields(ctx, args.attributes),
       ]);
       const body = await ctx.api.post("/products/add-new", {
         name: args.name.trim(),
@@ -149,7 +149,6 @@ export const productTools = [
         isTopSelling: false,
         isCombo: false,
         isOnSale: args.discountPrice !== undefined && args.discountPrice < args.price,
-        ...(args.size !== undefined ? { size: args.size } : {}),
         ...(args.sku !== undefined ? { sku: args.sku } : {}),
       });
       const saved = savedRecord(body, "product");
@@ -164,7 +163,7 @@ export const productTools = [
   writeTool<UpdateArgs>({
     name: "update_product",
     description:
-      "Change one product's name, description, photos, brand, occasions, fabrics, origin, size or SKU. For price, discount, stock, category or show/hide use update_products. imageKeys REPLACES all photos; the first becomes the main one. occasions and fabrics replace the whole list. productId is the code from list_products (like BB-P0012).",
+      "Change one product's name, description, photos, brand, attributes or SKU. For price, discount, stock, category or show/hide use update_products. imageKeys REPLACES all photos; the first becomes the main one. each attribute you pass replaces that attribute's values and leaves the others. productId is the code from list_products (like BB-P0012).",
     permissions: ["products.update"],
     schema: {
       ...objectSchema({
@@ -173,10 +172,7 @@ export const productTools = [
         description,
         imageKeys: imageKeysSchema,
         brand: optionName,
-        occasions: optionNames,
-        fabrics: optionNames,
-        origin: optionName,
-        size: optionName,
+        attributes: attributeArgs,
         sku: optionName,
       }),
       required: ["productId"],
@@ -187,14 +183,15 @@ export const productTools = [
       if (!product) throw new AdminApiError(404, "Product not found. Look it up with list_products.");
       await Promise.all([
         args.brand !== undefined ? brandFields(ctx, args.brand) : undefined,
-        optionFields(ctx, args),
+        optionFields(ctx, args.attributes),
       ]);
       return { items: [{ title: String(product.name).slice(0, 80), detail: args.productId }] };
     },
     async call(args, ctx) {
+      const current = args.attributes ? await readProduct(ctx, args.productId) : null;
       const [brand, options] = await Promise.all([
         args.brand !== undefined ? brandFields(ctx, args.brand) : {},
-        optionFields(ctx, args),
+        optionFields(ctx, args.attributes, (current?.optionIds as string[]) ?? []),
       ]);
       await ctx.api.patch(`/products/update/${args.productId}`, {
         ...(args.name !== undefined ? { name: args.name.trim() } : {}),
@@ -202,7 +199,6 @@ export const productTools = [
         ...(args.imageKeys !== undefined ? imageFields(args.imageKeys) : {}),
         ...brand,
         ...options,
-        ...(args.size !== undefined ? { size: args.size } : {}),
         ...(args.sku !== undefined ? { sku: args.sku } : {}),
       });
       return confirmation({

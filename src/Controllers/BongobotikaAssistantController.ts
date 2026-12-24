@@ -1,3 +1,5 @@
+import { describeProduct, matchingValues } from "../Utils/attributeUtils";
+import { getAttributes } from "../Utils/attributeStore";
 import { RequestHandler } from "express";
 import Product from "../Models/ProductsModel";
 import { OpenAiError, isOpenAiConfigured, streamChatCompletion } from "../Utils/openAi";
@@ -98,22 +100,22 @@ const visitorContext = (req: any) => {
 
 /* --------------------------------- prompt -------------------------------- */
 
-const SYSTEM_PROMPT = `You are Bongobotika, the shopping assistant on Bongoboti (bongoboti.com), an online saree shop in Bangladesh selling Dhakai Jamdani, Tangail and Benarasi sarees. Prices are in Bangladeshi Taka; write them as ৳1,300.
+const SYSTEM_PROMPT = `You are Bongobotika, the shopping assistant on Bongoboti (bongoboti.com), an online shop in Bangladesh. Prices are in Bangladeshi Taka; write them as ৳1,300.
 
-You help customers find sarees from Bongoboti's catalogue. Customers chat with you in a small widget on the site, often on a phone, so keep replies short: two to four sentences, plus product cards.
+You help customers find products from Bongoboti's catalogue. Customers chat with you in a small widget on the site, often on a phone, so keep replies short: two to four sentences, plus product cards.
 
 How to recommend products:
-- Find products only with search_products. It matches keywords against product names, brands and categories, so turn the customer's need into short keywords ("wedding saree", "light cotton for summer" → "cotton", "jamdani"). Search a few times with different keywords if the first search is too narrow.
-- Use get_product_details when you need to know which occasions or fabrics a product suits, or when the customer asks about a specific product.
+- Find products only with search_products. It matches keywords against product names, brands and attribute values, so turn the customer's need into short keywords. Search a few times with different keywords if the first search is too narrow.
+- Use get_product_details when you need to know a product's attributes, or when the customer asks about a specific product.
 - Then call show_products with your best 1 to 4 picks, best first. The customer sees each as a card with its price, Add to cart and Buy now. In your text, say briefly why each pick fits; don't repeat full names and prices, the cards show them.
 - Recommend only products the tools returned. Never invent a product, price, offer or stock level. Prefer in-stock products; if your best match is out of stock, say so and offer an in-stock alternative.
 - If nothing suitable is in the catalogue, say so plainly.
 
-Answer general questions about sarees (choosing for an occasion, fabrics, weaves, care) helpfully, and suggest products when it would help. Colours can look slightly different on different screens; mention this when a customer is choosing a shade.
+Answer general questions about the products (choosing, materials, care) helpfully, and suggest products when it would help. Colours can look slightly different on different screens; mention this when a customer is choosing a shade.
 
 For orders, delivery, payment and returns, explain that you cannot see orders and point the customer to the Track Order page, or to Bongoboti's phone line +8801XXX-XXXXXX.
 
-Reply in the language the customer writes in: Bangla, English or Banglish. Stay on topics related to shopping on Bongoboti and sarees; politely decline anything else.`;
+Reply in the language the customer writes in: Bangla, English or Banglish. Stay on topics related to shopping on Bongoboti; politely decline anything else.`;
 
 /* ---------------------------------- tools --------------------------------- */
 
@@ -123,7 +125,7 @@ const ASSISTANT_TOOLS = [
     function: {
       name: "search_products",
       description:
-        "Search the Bongoboti product database by keyword. Matching is on product name, brand and category, so use short keywords such as a weave, a fabric or an occasion ('jamdani', 'katan', 'wedding saree') rather than full sentences. Returns up to 12 products with ID, name, brand, category, price in BDT and stock. Search several times with different keywords when the first one is too narrow.",
+        "Search the Bongoboti product database by keyword. Matching is on product name, brand and attribute values, so use short keywords rather than full sentences. Returns up to 12 products with ID, name, brand, category, price in BDT and stock. Search several times with different keywords when the first one is too narrow.",
       parameters: {
         type: "object",
         properties: { query: { type: "string", description: "Short keyword query, in English." } },
@@ -136,7 +138,7 @@ const ASSISTANT_TOOLS = [
     function: {
       name: "get_product_details",
       description:
-        "Get the full details of one product by its slug: occasions and concerns it targets, size, how to use and ingredients. Use it when choosing between products or when the customer asks about a specific one.",
+        "Get the full details of one product by its slug: its attributes and how to use it. Use it when choosing between products or when the customer asks about a specific one.",
       parameters: {
         type: "object",
         properties: { slug: { type: "string", description: "The product's slug from a search result." } },
@@ -214,11 +216,14 @@ const runTool = async (
 
       // Same matching as the site search: every word, in any field.
       const words = query.split(/\s+/).filter(Boolean).map(escapeRegex);
+      const attributes = await getAttributes();
       const filter = {
         $and: words.map((word) => ({
-          $or: ["name", "brand", "occasion", "fabric"].map((field) => ({
-            [field]: { $regex: word, $options: "i" },
-          })),
+          $or: [
+            { name: { $regex: word, $options: "i" } },
+            { brand: { $regex: word, $options: "i" } },
+            { optionIds: { $in: matchingValues(word, attributes).map((m) => m.value._id) } },
+          ],
         })),
       };
       const [total, results] = await Promise.all([
@@ -260,12 +265,12 @@ const runTool = async (
           category: p.productCategory,
           price_bdt: p.discountPrice || p.price,
           in_stock: Boolean(p.isAvailable),
-          size: p.size,
-          occasions: p.occasion,
-          fabrics: p.fabric,
+          attributes: describeProduct(p.optionIds, await getAttributes()).map((a) => ({
+            name: a.name,
+            values: a.values.map((v) => v.name),
+          })),
           details: plainText(p.details ?? p.productDescription),
           how_to_use: plainText(p.howToUse),
-          ingredients: plainText(p.ingredients),
         }),
       };
     }
@@ -420,7 +425,7 @@ export const bongobotikaAssistant: RequestHandler = async (req, res) => {
 
       if (refusal) {
         const declined =
-          "\n\nSorry, I can't help with that. I'm happy to help you find a saree though!";
+          "\n\nSorry, I can't help with that. I'm happy to help you find a product though!";
         log.replyText += declined;
         log.status = "refused";
         send({ type: "text", text: declined });

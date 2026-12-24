@@ -5,7 +5,6 @@ export interface SingleProductType {
   id: string;
   slug: string;
   name: string;
-  size: string;
   buyingPrice: number;
   price: number;
   discountPrice: number;
@@ -21,9 +20,7 @@ export interface SingleProductType {
   subCategory: string;
   subCategorySlug: string;
   subCategoryId: number;
-  ingredients: string;
-  occasion: string;
-  fabric: string;
+  optionIds: string[];
   productType: string;
   isFeatured: boolean;
   isTopSelling: boolean;
@@ -64,7 +61,6 @@ const productSchema = new mongoose.Schema(
     brandWiseSerial: { type: Number, required: false, default: 1 },
     slug: { type: String, required: true },
     name: { type: String, required: true },
-    size: { type: String, required: false, default: "Free size" },
     buyingPrice: { type: Number, required: true },
     price: { type: Number, required: true },
     discountPrice: { type: Number, required: true },
@@ -81,11 +77,9 @@ const productSchema = new mongoose.Schema(
     subCategory: { type: String, required: false },
     subCategorySlug: { type: String, required: false },
     subCategoryId: { type: Number, required: false },
-    ingredients: { type: String, required: false, default: "" },
-    occasion: { type: [String], required: false },
-    fabric: { type: [String], required: false },
+    // Chosen attribute values (see AttributeModel). Ids, so renames need no update here.
+    optionIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     productType: { type: String, required: true },
-    origin: { type: String, required: false, default: "" },
     totalSold: { type: Number, required: true, default: 0 },
     isFeatured: { type: Boolean, required: true },
     isTopSelling: { type: Boolean, required: true },
@@ -192,6 +186,7 @@ const productSchema = new mongoose.Schema(
 // Single-product lookups.
 productSchema.index({ name: 1 });
 productSchema.index({ slug: 1 });
+productSchema.index({ optionIds: 1 });
 
 // getProductList — no category or brand filter (the default catalogue page).
 productSchema.index({ isAvailable: -1, productWiseSerial: 1, _id: 1 });

@@ -1,3 +1,4 @@
+import { labelsFor } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import Checkout from "../Models/CheckoutModel";
 
@@ -63,12 +64,14 @@ export const getCheckoutListByUserId: RequestHandler = async (req, res) => {
       path: "products.productDetails",
       model: "Product",
       select:
-        "name price discountPrice mainImageUrl productCategory slug _id size deal rating brand isAvailable isPreOrder",
+        "name price discountPrice mainImageUrl productCategory slug _id optionIds variants deal rating brand isAvailable isPreOrder",
     });
 
     if (!checkoutItems) {
       return res.status(404).json({ message: "No checkout items found" });
     }
+
+    const labels = await labelsFor(checkoutItems.products.map((item: any) => item.productDetails));
 
     const formattedProducts = checkoutItems.products.map((item: any) => {
       const product = item.productDetails;
@@ -77,7 +80,7 @@ export const getCheckoutListByUserId: RequestHandler = async (req, res) => {
         productId: product?._id?.toString() ?? "",
         name: product?.name ?? "",
         brand: product?.brand ?? "",
-        size: product?.size ?? "",
+        variantLabel: labels.get(String(product?._id)) ?? "",
         image: product?.mainImageUrl ?? "",
         price: product?.price ?? 0,
         discountPrice: product?.discountPrice ?? 0,

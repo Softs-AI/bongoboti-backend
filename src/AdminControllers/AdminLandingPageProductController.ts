@@ -10,7 +10,7 @@ const escapeRegExp = (value: string) =>
 
 /** The list only needs enough of the product to show a row. */
 const LIST_PRODUCT_FIELDS =
-  "name id slug mainImageUrl price discountPrice brand size isAvailable";
+  "name id slug mainImageUrl price discountPrice brand isAvailable";
 
 /** Schema validation (accent colour, ratings) is the admin's to fix: a 400. */
 const respondToSaveError = (error: any, res: any, fallback: string) => {

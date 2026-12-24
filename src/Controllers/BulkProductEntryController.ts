@@ -49,7 +49,6 @@ export const productBulkEntryController: RequestHandler = async (req, res) => {
 export function convertToProductSchemaFormat(item: fakeDataType) {
   const name = `${item.BRAND} ${item.Name}`;
   const brand = item.BRAND;
-  const size = "Free size";
   const price = parseFloat(item.PRICE);
   const buyingPrice = price - 400; // adjust as needed
   const slug = slugify(name);
@@ -61,7 +60,6 @@ export function convertToProductSchemaFormat(item: fakeDataType) {
     brandWiseSerial: 1,
     slug,
     name,
-    size,
     buyingPrice,
     price: price + 200,
     discountPrice: price,
@@ -78,11 +76,7 @@ export function convertToProductSchemaFormat(item: fakeDataType) {
     subCategory: undefined,
     subCategorySlug: undefined,
     subCategoryId: undefined,
-    ingredients: "",
-    occasion: [],
-    fabric: [],
-    productType: "saree",
-    origin: "",
+    productType: item.productType ?? item.categorySlug,
     totalSold: 0,
     isFeatured: false,
     isTopSelling: false,

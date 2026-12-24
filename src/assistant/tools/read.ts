@@ -1,3 +1,4 @@
+import { attributeSlug } from "../../Utils/attributeUtils";
 import {
   amountDue,
   buildRows,
@@ -130,7 +131,7 @@ const PRODUCT_FIELDS = [
   ...PRODUCT_LIST_FIELDS,
   "sku",
   "slug",
-  "size",
+  "variantLabel",
   "subCategory",
   "productType",
   "isFeatured",
@@ -141,14 +142,11 @@ const PRODUCT_FIELDS = [
   "showInHome",
   "isNewArrival",
   "isBestSeller",
-  "occasion",
-  "fabric",
-  "origin",
 ] as const;
 
 const VARIANT_FIELDS = [
   "name",
-  "size",
+  "variantLabel",
   "price",
   "discountPrice",
   "isAvailable",
@@ -276,6 +274,10 @@ const trimProduct = (ctx: ToolContext, raw: unknown): Rec => {
     ...withProductCode(product, pick(product, PRODUCT_FIELDS)),
     ...stockOf(ctx, product),
     sold: hide(ctx, "count", product.totalSold),
+    attributes: asList(product.attributes).map((a) => ({
+      attribute: a.name,
+      values: namesOf({ results: a.values }),
+    })),
     hasDescription: hasDescriptionText(product),
     variants: asList(product.variants).map((v) => ({
       ...pick(v, VARIANT_FIELDS),
@@ -321,7 +323,7 @@ const trimOrder = (ctx: ToolContext, raw: unknown): Rec => {
         product: hide(ctx, "product", p.name),
         // An order line only stores the product's code.
         productId: hide(ctx, "code", p.productId),
-        size: p.size,
+        variant: p.variantLabel,
         quantity: hide(ctx, "count", p.quantity),
       }),
     ),
@@ -493,13 +495,13 @@ export const readTools: AssistantTool[] = [
     name?: string;
     productId?: string;
     category?: string;
-    occasion?: string;
-    fabric?: string;
+    attribute?: string;
+    value?: string;
     stock?: string;
   }>({
     name: "list_products",
     description:
-      "List products with price, discount price and stock (stockLevel is out, low or ok). Use to find a product, check stock, or see what is running low or out of stock. Search by name, by productId (the code, e.g. BB-P0012), by category, occasion or fabric. Each row has the productId every other product tool needs.",
+      "List products with price, discount price and stock (stockLevel is out, low or ok). Use to find a product, check stock, or see what is running low or out of stock. Search by name, by productId (the code, e.g. BB-P0012), by category or by one attribute value. Each row has the productId every other product tool needs.",
     permissions: ["products.view"],
     schema: objectSchema({
       page,
@@ -511,8 +513,8 @@ export const readTools: AssistantTool[] = [
         pattern: SLUG_PATTERN,
         description: "The category's slug from list_categories.",
       },
-      occasion: { type: "string", pattern: SEARCH_PATTERN },
-      fabric: { type: "string", pattern: SEARCH_PATTERN },
+      attribute: { type: "string", pattern: SEARCH_PATTERN, description: "An attribute name from list_catalog_options." },
+      value: { type: "string", pattern: SEARCH_PATTERN, description: "One of that attribute's values." },
       stock: { type: "string", enum: ["IN STOCK", "RUNNING LOW", "OUT OF STOCK"] },
     }),
     async call(args, ctx) {
@@ -523,8 +525,9 @@ export const readTools: AssistantTool[] = [
         name: args.name,
         id: args.productId,
         productCategory: args.category,
-        occasion: args.occasion,
-        fabric: args.fabric,
+        ...(args.attribute && args.value
+          ? { [attributeSlug(args.attribute)]: attributeSlug(args.value) }
+          : {}),
         stock: args.stock,
       });
       reportProducts(ctx, asList(body?.results));
@@ -544,7 +547,7 @@ export const readTools: AssistantTool[] = [
   readTool<{ productId: string }>({
     name: "get_product",
     description:
-      "Get one product: price, discount price, stock, category, occasions, fabrics, origin, flags, variants and whether it has a description (hasDescription; the text itself is not shown). productId is the code from list_products (like BB-P0012).",
+      "Get one product: price, discount price, stock, category, attributes, flags, variants and whether it has a description (hasDescription; the text itself is not shown). productId is the code from list_products (like BB-P0012).",
     permissions: ["products.view"],
     schema: {
       ...objectSchema({
@@ -1024,20 +1027,19 @@ export const readTools: AssistantTool[] = [
   readTool({
     name: "list_catalog_options",
     description:
-      "The brands, occasions, fabrics, origins (regions / weaves) and product types that exist in the shop. Look here before create_product or update_product: only these names can be put on a product.",
+      "The brands, attributes with their values, and product types that exist in the shop. Look here before create_product or update_product: only these names can be put on a product.",
     permissions: ["catalog.view"],
     schema: objectSchema(),
     async call(_args, ctx) {
-      const [brands, occasions, fabrics, origins, productTypes] = await Promise.all(
-        ["/brands", "/occasions", "/fabrics", "/origin", "/product-types"].map((path) =>
-          get(ctx, `${path}/get-all`),
-        ),
+      const [brands, attributes, productTypes] = await Promise.all(
+        ["/brands/get-all", "/attributes", "/product-types/get-all"].map((path) => get(ctx, path)),
       );
       return {
         brands: namesOf(brands),
-        occasions: namesOf(occasions),
-        fabrics: namesOf(fabrics),
-        origins: namesOf(origins),
+        attributes: asList(attributes?.results).map((a) => ({
+          name: a.name,
+          values: namesOf({ results: a.values }),
+        })),
         productTypes: namesOf(productTypes),
       };
     },

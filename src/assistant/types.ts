@@ -59,7 +59,7 @@ export interface OrderDetailCard extends OrderCard {
   lines: {
     name: string;
     image?: string;
-    size?: string;
+    variantLabel?: string;
     quantity: number;
     price?: number;
   }[];

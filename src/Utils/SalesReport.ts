@@ -201,7 +201,7 @@ export const getCategorySales = async (match: Record<string, any>) => {
       $project: {
         "products.productId": 1,
         "products.name": 1,
-        "products.size": 1,
+        "products.variantLabel": 1,
         "products.category": 1,
         "products.image": 1,
         "products.price": 1,
@@ -243,7 +243,7 @@ export const getCategorySales = async (match: Record<string, any>) => {
         _id: {
           category: "$products.category",
           name: "$products.name",
-          size: "$products.size",
+          variantLabel: "$products.variantLabel",
           productId: "$products.productId",
         },
         totalQuantity: { $sum: "$quantity" },
@@ -275,7 +275,7 @@ export const getCategorySales = async (match: Record<string, any>) => {
         image: { $last: "$products.image" },
       },
     },
-    { $sort: { totalQuantity: -1, "_id.name": 1, "_id.size": 1 } },
+    { $sort: { totalQuantity: -1, "_id.name": 1, "_id.variantLabel": 1 } },
   ]);
 
   const categories = new Map<string, any>();

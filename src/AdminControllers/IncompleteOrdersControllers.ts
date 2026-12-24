@@ -1,6 +1,7 @@
 import { RequestHandler } from "express";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Order from "../Models/OrderModel";
+import { attachLabels } from "../Utils/productAttributes";
 
 export const createOrUpdateIncompleteOrder: RequestHandler = async (
   req,
@@ -112,10 +113,13 @@ export const getIncompleteOrders: RequestHandler = async (req, res) => {
           path: "products.productDetails",
           model: "Product",
           select:
-            "name price discountPrice mainImageUrl productCategory slug _id size deal rating brand isAvailable isPreOrder",
-        }),
+            "name price discountPrice mainImageUrl productCategory slug _id deal rating brand isAvailable isPreOrder optionIds variants",
+        })
+        .lean(),
       IncompleteOrders.countDocuments(filters),
     ]);
+
+    await attachLabels(data.flatMap((o: any) => (o.products ?? []).map((l: any) => l.productDetails)));
 
     return res.status(200).json({
       success: true,

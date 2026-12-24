@@ -1,3 +1,4 @@
+import { getAttributes } from "../Utils/attributeStore";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Order from "../Models/OrderModel";
 import Users from "../Models/UserModels";
@@ -20,7 +21,7 @@ const COMMON_WORDS = new Set(
     "see check help open close last first new old best top most more less many much some today yesterday week month year " +
     "day days hour time now next back only also name names number phone mobile address email customer customers order orders " +
     "product products item items price stock sale sales sell seller sold report reports shop store page coupon coupons " +
-    "discount offer banner saree sharee sari jamdani benarasi katan silk cotton tangail muslin wedding occasion fabric weave banners category categories brand brands delivery courier payment cash paid due total amount " +
+    "discount offer banner banners category categories brand brands delivery courier payment cash paid due total amount " +
     "pending confirm confirmed cancel cancelled delivered refund refunded return returned status details detail info " +
     "test demo admin user users dhaka bangla english online website facebook whatsapp color size quantity free " +
     "অর্ডার কাস্টমার প্রোডাক্ট পণ্য দোকান বিক্রি টাকা দাম স্টক কুপন ব্যানার নাম নম্বর নাম্বার ফোন ঠিকানা আমার আমাকে আমি আপনার " +
@@ -40,11 +41,11 @@ const cache = new Map<string, { isName: boolean; until: number }>();
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const candidates = (text: string): string[] => {
+const candidates = (text: string, catalogue: Set<string>): string[] => {
   const out = new Set<string>();
   for (const word of wordsOf(text)) {
     const forms = nameForms(word);
-    if (forms.some((f) => COMMON_WORDS.has(f) || BANGLISH_WORDS.has(f))) continue;
+    if (forms.some((f) => COMMON_WORDS.has(f) || BANGLISH_WORDS.has(f) || catalogue.has(f.toLowerCase()))) continue;
     for (const form of forms) if (form.length >= 3) out.add(form);
   }
   // Never cut short: a skipped word could be a name. The message is capped.
@@ -58,10 +59,16 @@ const candidates = (text: string): string[] => {
 export const findCustomerWords = async (
   text: string,
 ): Promise<Set<string>> => {
+  // The shop's own attribute words are catalogue talk, not people.
+  const catalogue = new Set(
+    (await getAttributes()).flatMap((a) =>
+      [a.name, ...a.values.map((v) => v.name)].flatMap((n) => wordsOf(n).map((w) => w.toLowerCase())),
+    ),
+  );
   const now = Date.now();
   const found = new Set<string>();
   const unknown: string[] = [];
-  for (const word of candidates(text)) {
+  for (const word of candidates(text, catalogue)) {
     const hit = cache.get(word);
     if (!hit || hit.until < now) unknown.push(word);
     else if (hit.isName) found.add(word);

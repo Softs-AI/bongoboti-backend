@@ -1,10 +1,11 @@
 import { RequestHandler } from "express";
 import LandingPageProduct from "../Models/LandingPageProductModel";
 import { HttpStatusCode } from "axios";
+import { present } from "../Utils/productAttributes";
 
 /** What a landing page needs to show and order a variant or an add-on. */
 const ORDERABLE_PRODUCT_FIELDS =
-  "name price discountPrice mainImageUrl slug id size brand productCategory rating reviewCount isAvailable isPreOrder availableQuantity";
+  "name price discountPrice mainImageUrl slug id optionIds brand productCategory rating reviewCount isAvailable isPreOrder availableQuantity";
 
 export const getLandingPageSingleProductDetailsBySlug: RequestHandler = async (
   req,
@@ -34,7 +35,12 @@ export const getLandingPageSingleProductDetailsBySlug: RequestHandler = async (
     return res.status(HttpStatusCode.Ok).json({
       success: true,
       message: "Product Details retrieve By Order No Successful",
-      result: productDetails,
+      result: {
+        ...productDetails,
+        productDetails: productDetails.productDetails
+          ? await present(productDetails.productDetails)
+          : productDetails.productDetails,
+      },
     });
   } catch (error) {
     return res

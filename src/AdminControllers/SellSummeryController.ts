@@ -24,7 +24,7 @@ import {
 
 /** The lines of an order, without the fields no report uses. */
 const PRODUCT_FIELDS =
-  "products.productId products.name products.size products.image products.category products.brand products.quantity products.price products.discountPrice products.buyingPrice";
+  "products.productId products.name products.variantLabel products.image products.category products.brand products.quantity products.price products.discountPrice products.buyingPrice";
 
 const REPORT_DAY_FORMAT = "dddd D MMMM YYYY";
 

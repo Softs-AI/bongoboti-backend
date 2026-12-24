@@ -117,7 +117,7 @@ export const toOrderDetailCard = (raw: unknown): OrderDetailCard | null => {
         return tidy({
           name: text(p.name, 120) ?? "Product",
           image: text(p.image, 500),
-          size: text(p.size, 40),
+          variantLabel: text(p.variantLabel, 40),
           quantity: num(p.quantity) ?? 0,
           price: discounted && discounted > 0 ? discounted : num(p.price),
         });

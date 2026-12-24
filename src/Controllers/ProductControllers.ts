@@ -5,6 +5,9 @@ import Product, { SingleProductType } from "../Models/ProductsModel";
 import { ProductType } from "../Models/WishlistModels";
 import { selectedItems } from "../Utils/commonUtils";
 import { logSearchQuery } from "../Utils/SearchQueryLogger";
+import { attributeClauses, AttributeDoc, matchingValues } from "../Utils/attributeUtils";
+import { getAttributes } from "../Utils/attributeStore";
+import { present } from "../Utils/productAttributes";
 // import { RedisClient } from "../Utils/RedisConfig";
 
 
@@ -29,10 +32,7 @@ type ProductFilterQuery = {
   productCategory?: unknown;
   subCategory?: unknown;
   productType?: unknown;
-  occasion?: unknown;
   brand?: unknown;
-  fabric?: unknown;
-  origin?: unknown;
   isTopSelling?: unknown;
   isFeatured?: unknown;
   isCombo?: unknown;
@@ -50,16 +50,13 @@ const hasSlugFilter = (query: ProductFilterQuery) =>
 
 const buildProductFilter = (
   query: ProductFilterQuery,
-  { exactSlugs }: { exactSlugs: boolean },
+  { exactSlugs, attributes }: { exactSlugs: boolean; attributes: AttributeDoc[] },
 ) => {
   const {
     productCategory,
     subCategory,
     productType,
-    occasion,
     brand,
-    fabric,
-    origin,
     isTopSelling,
     isFeatured,
     isCombo,
@@ -80,12 +77,8 @@ const buildProductFilter = (
   if (subCategory) filter.subCategorySlug = slug(subCategory);
   if (brand) filter.brandSlug = slug(brand);
 
-  // Not slugs: these hold display labels ("Oily", "Acne"), whose casing is not
-  // guaranteed, so they keep the case-insensitive match.
+  // Not a slug column everywhere yet, so it keeps the case-insensitive match.
   if (productType) filter.productType = regex(String(productType));
-  if (occasion) filter.occasion = regex(String(occasion));
-  if (fabric) filter.fabric = regex(String(fabric));
-  if (origin) filter.origin = regex(String(origin));
 
   if (isTopSelling) filter.isTopSelling = isTopSelling === "true";
   if (isFeatured) filter.isFeatured = isFeatured === "true";
@@ -94,6 +87,10 @@ const buildProductFilter = (
   if (isAvailable) filter.isAvailable = isAvailable === "true";
   if (isNewArrival) filter.isNewArrival = isNewArrival === "true";
   if (isBestSeller) filter.isBestSeller = isBestSeller === "true";
+
+  // Attributes are whatever the admin defined; each is its own query key.
+  const clauses = attributeClauses(query as Record<string, unknown>, attributes);
+  if (clauses.length) filter.$and = clauses;
 
   return filter;
 };
@@ -139,6 +136,8 @@ export const getProductList: RequestHandler = async (req, res) => {
       sortOrder = { isAvailable: -1, productWiseSerial: 1, _id: 1 };
     }
 
+    const attributes = await getAttributes();
+
     // -----------------------------
     // 2. FETCH COUNT + DATA
     // -----------------------------
@@ -157,29 +156,26 @@ export const getProductList: RequestHandler = async (req, res) => {
     };
 
     let { totalCount, productList } = await fetchPage(
-      buildProductFilter(req.query, { exactSlugs: true }),
+      buildProductFilter(req.query, { exactSlugs: true, attributes }),
     );
 
     // Nothing matched the exact slug — retry the old case-insensitive way
     // before giving up, so a legacy row with odd casing still turns up.
     if (!productList.length && hasSlugFilter(req.query)) {
       ({ totalCount, productList } = await fetchPage(
-        buildProductFilter(req.query, { exactSlugs: false }),
+        buildProductFilter(req.query, { exactSlugs: false, attributes }),
       ));
     }
 
     if (!productList.length) {
-      const { subCategory, productType, occasion, fabric, origin } =
-        req.query;
+      const { subCategory, productType } = req.query;
 
       const suggestionTerms = [
         productCategory,
         subCategory,
         productType,
-        occasion,
         brand,
-        fabric,
-        origin,
+        ...attributes.map((a) => req.query[a.slug]),
       ]
         .filter(Boolean)
         .map((item) => item!.toString().replace(/-/g, " ").trim())
@@ -336,12 +332,12 @@ export const getSingleProductDetailsById: RequestHandler = async (req, res) => {
       .populate({
         path: "linkedProduct",
         select:
-          "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+          "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
       })
       .populate({
         path: "relatedProducts",
         select:
-          "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+          "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
       });
 
     if (!productDetails) {
@@ -353,7 +349,7 @@ export const getSingleProductDetailsById: RequestHandler = async (req, res) => {
     return res.status(HttpStatusCode.Ok).json({
       success: true,
       message: "Product Details retrieve By Order No Successful",
-      result: productDetails,
+      result: await present(productDetails),
     });
   } catch (error) {
     return res
@@ -371,17 +367,17 @@ const populateProductQuery = (query: any) =>
     .populate({
       path: "linkedProduct",
       select:
-        "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+        "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
     })
     .populate({
       path: "relatedProducts",
       select:
-        "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+        "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
     })
     .populate({
       path: "variants",
       select:
-        "name price discountPrice mainImageUrl slug id size deal rating brand isAvailable isPreOrder",
+        "name price discountPrice mainImageUrl slug id optionIds variants deal rating brand isAvailable isPreOrder",
     });
 
 const buildFuzzyTokens = (slug: string): string[] =>
@@ -417,7 +413,7 @@ export const getSingleProductDetailsByName: RequestHandler = async (
         success: true,
         fuzzyMatch: false,
         message: "Product Details retrieve By slug Successful",
-        result: productDetails,
+        result: await present(productDetails),
       });
     }
 
@@ -439,7 +435,7 @@ export const getSingleProductDetailsByName: RequestHandler = async (
           similar: true,
           requestedSlug: productName,
           message: "Closest product returned",
-          result: similar,
+          result: await present(similar),
         });
       }
     }
@@ -538,14 +534,15 @@ export const searchProducts: RequestHandler = async (req, res) => {
       .filter(Boolean)
       .map(escapeRegex);
 
-    // Construct a filter to search for products by name, brand, occasion, or fabric
+    const attributes = await getAttributes();
+
+    // Construct a filter to search for products by name, brand or attribute value
     const filter: any = {
       $and: words.map((word) => ({
         $or: [
           { name: { $regex: word, $options: "i" } },
           { brand: { $regex: word, $options: "i" } }, // Case-insensitive partial brand match
-          { occasion: { $regex: word, $options: "i" } }, // Case-insensitive partial occasion match
-          { fabric: { $regex: word, $options: "i" } }, // Case-insensitive partial fabric match
+          { optionIds: { $in: matchingValues(word, attributes).map((m) => m.value._id) } },
         ],
       })),
     };
@@ -597,8 +594,7 @@ export const searchProducts: RequestHandler = async (req, res) => {
       $or: queryTerms.flatMap((term) => [
         { name: { $regex: term, $options: "i" } },
         { brand: { $regex: term, $options: "i" } },
-        { occasion: { $regex: term, $options: "i" } },
-        { fabric: { $regex: term, $options: "i" } },
+        { optionIds: { $in: matchingValues(escapeRegex(term), attributes).map((m) => m.value._id) } },
       ]),
       // isAvailable: -1,
       // productWiseSerial: 1,

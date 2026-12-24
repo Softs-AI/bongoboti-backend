@@ -14,8 +14,6 @@ export const InitializeSetting = async () => {
       brandSerial: settingData[0]?.brandSerial ?? 1,
       categorySerial: settingData[0]?.categorySerial ?? 1,
       subCategorySerial: settingData[0]?.categorySerial ?? 1,
-      occasionSerial: settingData[0]?.categorySerial ?? 1,
-      fabricSerial: settingData[0]?.categorySerial ?? 1,
     };
     await UpdateSetting({ id: settingData[0]._id, data: newSettingData });
   }
@@ -29,8 +27,6 @@ export const CreateNewSetting = async () => {
     brandSerial: 1,
     categorySerial: 1,
     subCategorySerial: 1,
-    occasionSerial: 1,
-    fabricSerial: 1,
   };
   const newSetting = new Setting(settingData);
   try {
@@ -87,58 +83,6 @@ export const GetBrandSerial = async () => {
   } else {
     return -1;
   }
-};
-
-export const GetOccasionSerial = async () => {
-  const occasionSerial = await Setting.find({});
-
-  if (occasionSerial) {
-    return occasionSerial[0].occasionSerial;
-  } else {
-    return -1;
-  }
-};
-
-export const GetFabricSerial = async () => {
-  const fabricSerial = await Setting.find({});
-
-  if (fabricSerial) {
-    return fabricSerial[0].fabricSerial;
-  } else {
-    return -1;
-  }
-};
-
-export const IncreaseOccasionSerial = async () => {
-  const data = await Setting.find({});
-
-  const id = data[0]._id;
-  const updatedSerial = data[0].occasionSerial + 1;
-
-  await Setting.updateOne(
-    { _id: id },
-    {
-      $set: {
-        occasionSerial: updatedSerial,
-      },
-    }
-  );
-};
-
-export const IncreaseFabricSerial = async () => {
-  const data = await Setting.find({});
-
-  const id = data[0]._id;
-  const updatedSerial = data[0].fabricSerial + 1;
-
-  await Setting.updateOne(
-    { _id: id },
-    {
-      $set: {
-        fabricSerial: updatedSerial,
-      },
-    }
-  );
 };
 
 export const GetCategorySerial = async () => {

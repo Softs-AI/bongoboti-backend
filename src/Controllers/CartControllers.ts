@@ -1,3 +1,4 @@
+import { labelsFor } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import Cart from "../Models/CardModel";
 import Product from "../Models/ProductsModel";
@@ -45,8 +46,10 @@ export const getCartByUserId: RequestHandler = async (req, res) => {
     }).populate({
       path: "productId",
       select:
-        "name price discountPrice mainImageUrl productCategory slug id size deal rating brand isAvailable isPreOrder",
+        "name price discountPrice mainImageUrl productCategory slug id optionIds variants deal rating brand isAvailable isPreOrder",
     });
+
+    const labels = await labelsFor(cartItems.map((item: any) => item.productId));
 
     const newCartData = cartItems.map((element: any) => {
       const productDetails = element?.productId;
@@ -54,7 +57,7 @@ export const getCartByUserId: RequestHandler = async (req, res) => {
       return {
         ...element.toObject(),
         name: productDetails?.name ?? "",
-        size: productDetails?.size ?? "",
+        variantLabel: labels.get(String(productDetails?._id)) ?? "",
         price: productDetails?.price ?? 0,
         discountPrice: productDetails?.discountPrice ?? 0,
         image: productDetails?.mainImageUrl ?? "",

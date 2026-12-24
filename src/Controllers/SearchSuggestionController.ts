@@ -3,7 +3,8 @@ import Brand from "../Models/BrandsModel";
 import Category from "../Models/CategoriesModel";
 import Product from "../Models/ProductsModel";
 import SearchQuery from "../Models/SearchQueryModel";
-import Fabric from "../Models/FabricModel";
+import { getAttributes } from "../Utils/attributeStore";
+import { AttributeDoc, matchingValues } from "../Utils/attributeUtils";
 
 /**
  * Typeahead for the storefront search bar.
@@ -31,7 +32,7 @@ const escapeRegex = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export interface SuggestionTerm {
-  type: "brand" | "category" | "concern" | "popular";
+  type: "brand" | "category" | "attribute" | "popular";
   label: string;
   /** Where tapping the row should go. */
   url: string;
@@ -89,12 +90,11 @@ const toWords = (query: string) =>
  * Same field set as `/products/search`, so a suggestion never points at a
  * product the results page would then refuse to show.
  */
-const matchWord = (word: string) => ({
+const matchWord = (word: string, attributes: AttributeDoc[]) => ({
   $or: [
     { name: { $regex: word, $options: "i" } },
     { brand: { $regex: word, $options: "i" } },
-    { occasion: { $regex: word, $options: "i" } },
-    { fabric: { $regex: word, $options: "i" } },
+    { optionIds: { $in: matchingValues(word, attributes).map((m) => m.value._id) } },
   ],
 });
 
@@ -115,6 +115,7 @@ const matchWord = (word: string) => ({
  */
 const findRankedProducts = async (query: string) => {
   const words = toWords(query);
+  const attributes = await getAttributes();
   const sort = { isAvailable: -1, totalSold: -1, _id: 1 } as const;
 
   const fetch = (filter: any) =>
@@ -129,7 +130,7 @@ const findRankedProducts = async (query: string) => {
 
   const [prefixMatches, allWordMatches] = await Promise.all([
     fetch({ $or: [{ name: prefix }, { brand: prefix }] }),
-    words.length ? fetch({ $and: words.map(matchWord) }) : Promise.resolve([]),
+    words.length ? fetch({ $and: words.map((w) => matchWord(w, attributes)) }) : Promise.resolve([]),
   ]);
 
   const merged: any[] = [];
@@ -151,7 +152,7 @@ const findRankedProducts = async (query: string) => {
   // letter words match almost everything — neither is worth another round trip.
   const looseWords = words.filter((word) => word.length >= 3);
   if (words.length > 1 && looseWords.length) {
-    add(await fetch({ $or: looseWords.map(matchWord) }));
+    add(await fetch({ $or: looseWords.map((w) => matchWord(w, attributes)) }));
   }
 
   return merged.slice(0, PRODUCT_LIMIT);
@@ -188,10 +189,10 @@ export const getSearchSuggestions: RequestHandler = async (req, res) => {
       })),
     };
 
-    const [brands, categories, concerns, products, popular] = await Promise.all([
+    const [brands, categories, attributes, products, popular] = await Promise.all([
       Brand.find(namePattern).select("name slug").limit(TERM_LIMIT).lean(),
       Category.find(namePattern).select("name slug").limit(TERM_LIMIT).lean(),
-      Fabric.find(namePattern).select("name slug").limit(TERM_LIMIT).lean(),
+      getAttributes(),
       findRankedProducts(query),
       getPopularSearches(query, TERM_LIMIT),
     ]);
@@ -208,11 +209,14 @@ export const getSearchSuggestions: RequestHandler = async (req, res) => {
         label: category.name,
         url: `/category/${category.slug}`,
       })),
-      ...concerns.map((concern: any) => ({
-        type: "concern" as const,
-        label: concern.name,
-        url: `/products?fabric=${encodeURIComponent(concern.name)}`,
-      })),
+      ...toWords(query)
+        .flatMap((word) => matchingValues(word, attributes))
+        .slice(0, TERM_LIMIT)
+        .map(({ attribute, value }) => ({
+          type: "attribute" as const,
+          label: value.name,
+          url: `/shop/${attribute.slug}/${value.slug}`,
+        })),
     ];
 
     // A popular search and a brand can be the same word; keep the first.

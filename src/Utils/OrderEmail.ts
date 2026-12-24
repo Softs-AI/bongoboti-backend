@@ -98,7 +98,7 @@ export const buildOrderEmailHtml = (order: any) => {
         <td style="padding:14px 12px 14px 0;border-bottom:1px solid ${BORDER};" valign="top">
           <div style="font-size:14px;font-weight:600;color:#201619;line-height:1.4;">${esc(item.name)}</div>
           <div style="font-size:12px;color:#8A817B;margin-top:3px;">
-            ${[item.brand, item.size].filter(Boolean).map(esc).join(" · ")}
+            ${[item.brand, item.variantLabel].filter(Boolean).map(esc).join(" · ")}
           </div>
           ${item.isPreOrder ? `<div style="display:inline-block;margin-top:6px;padding:2px 8px;border-radius:999px;background:#FEF3C7;color:#790d28;font-size:11px;font-weight:600;">Pre-order</div>` : ""}
         </td>
@@ -279,7 +279,7 @@ export const buildOrderEmailText = (order: any) => {
   const firstName = String(order?.name ?? "").trim().split(/\s+/)[0] || "there";
   const lines = (order?.products ?? []).map(
     (item: any) =>
-      `- ${item.name}${item.size ? ` (${item.size})` : ""} x${item.quantity}: ${money(
+      `- ${item.name}${item.variantLabel ? ` (${item.variantLabel})` : ""} x${item.quantity}: ${money(
         Number(item.discountPrice ?? item.price ?? 0) * Number(item.quantity ?? 1),
       )}`,
   );

@@ -13,19 +13,18 @@ import IncompleteOrderRoutes from "./IncompleteOrderRoutes";
 import LandingPageProductRoute from "./LandingPageProductRoute";
 import OfferRoutes from "./OfferRoutes";
 import OrderRoutes from "./OrderRoutes";
-import OriginRoutes from "./OriginRoutes";
 import TrackingRoutes from "./TrackingRoutes";
 import ProductRoutes from "./ProductRoutes";
 import ProductTypesRoutes from "./ProductTypesRoutes";
 import ReviewRoutes from "./ReviewRoutes";
 import ShopSettingsRoutes from "./ShopSettingsRoutes";
-import FabricRoutes from "./FabricRoutes";
 import BongobotikaChatRoutes from "./BongobotikaChatRoutes";
-import OccasionRoutes from "./OccasionRoutes";
 import UserReelsRoutes from "./UserReelsRoutes";
 import UserRoutes from "./UserRoutes";
 import WalletRoutes from "./WalletRoutes";
 import WishlistRoutes from "./WishlistRoutes";
+
+import AttributeRoutes from "./AttributeRoutes";
 
 const router = Router();
 
@@ -42,8 +41,6 @@ router.use("/banners", BannerRoutes);
 router.use("/coupons", CouponRoutes);
 router.use("/brands", BrandRoutes);
 router.use("/categories", CategoryRoutes);
-router.use("/occasions", OccasionRoutes);
-router.use("/fabrics", FabricRoutes);
 router.use("/bongobotika", BongobotikaChatRoutes);
 router.use("/homepage", HomepageRoute);
 router.use("/review", ReviewRoutes);
@@ -52,9 +49,9 @@ router.use("/settings", ShopSettingsRoutes);
 router.use("/reels", UserReelsRoutes);
 router.use("/product-types", ProductTypesRoutes);
 router.use("/offers", OfferRoutes);
-router.use("/origins", OriginRoutes);
 router.use("/track", TrackingRoutes);
 router.use("/advance-payments", AdvancePaymentRoutes);
 router.use("/wallet", WalletRoutes);
 
+router.use("/attributes", AttributeRoutes);
 export default router;

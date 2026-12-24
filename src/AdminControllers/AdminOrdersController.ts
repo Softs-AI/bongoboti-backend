@@ -1,3 +1,4 @@
+import { labelsFor } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import BulkPdf from "../AdminModels/BuldPdfModel";
 import Order, { OrderedProductType } from "../Models/OrderModel";
@@ -804,7 +805,7 @@ export const adminUpdateOrderItems: RequestHandler = async (req, res) => {
         const filtered = {
           productId: singleProduct?.id,
           name: singleProduct?.name,
-          size: singleProduct?.size,
+          variantLabel: (await labelsFor([singleProduct])).get(String(singleProduct?._id)) ?? "",
           brand: singleProduct?.brand,
           price: singleProduct?.price,
           discountPrice: singleProduct?.discountPrice,

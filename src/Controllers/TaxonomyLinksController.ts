@@ -2,7 +2,6 @@ import { HttpStatusCode } from "axios";
 import { RequestHandler } from "express";
 import Brand from "../Models/BrandsModel";
 import Category from "../Models/CategoriesModel";
-import Origin from "../AdminModels/OriginModel";
 import Product from "../Models/ProductsModel";
 import ProductType from "../Models/ProductTypeModel";
 
@@ -12,7 +11,7 @@ import ProductType from "../Models/ProductTypeModel";
  * catalogue, so every link lands on a page with products.
  *
  *   GET /v1/brands/links/:slug          categories this brand sells in, related
- *                                       brands, its main categories, its origin
+ *                                       brands, its main categories
  *   GET /v1/categories/links/:slug      top brands in it, sibling categories,
  *                                       its main category
  *   GET /v1/product-types/links/:slug   the categories under it, top brands
@@ -57,24 +56,6 @@ const countBy = async (
     .map((row) => ({ name: nameOf.get(row._id)!, slug: row._id, count: row.count }));
 };
 
-/** The origin most of these products come from, with its hub page if any. */
-const mainOrigin = async (match: Record<string, unknown>) => {
-  const [top] = await Product.aggregate([
-    { $match: match },
-    { $group: { _id: { $toUpper: "$origin" }, count: { $sum: 1 } } },
-    { $sort: { count: -1 } },
-    { $limit: 1 },
-  ]);
-  if (!top?._id) return null;
-  const hub: any = await Origin.findOne({
-    name: new RegExp(`^${String(top._id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
-  })
-    .select("name slug")
-    .lean();
-  const country = hub?.name ?? String(top._id).charAt(0) + String(top._id).slice(1).toLowerCase();
-  return { name: country, slug: hub?.slug ?? null };
-};
-
 const sendLinks = (res: any, value: unknown) =>
   res.status(HttpStatusCode.Ok).json({ success: true, result: value });
 
@@ -83,17 +64,16 @@ export const getBrandLinks: RequestHandler = async (req, res) => {
   try {
     const value = await cached(`brand:${slug}`, async () => {
       const match = { brandSlug: slug };
-      const [categories, productTypes, origin, priceRange] = await Promise.all([
+      const [categories, productTypes, priceRange] = await Promise.all([
         countBy(match, "categorySlug", 12),
         countBy(match, "productType", 4),
-        mainOrigin(match),
         Product.aggregate([
           { $match: { ...match, isAvailable: true } },
           { $group: { _id: null, min: { $min: "$discountPrice" }, max: { $max: "$discountPrice" } } },
         ]),
       ]);
       // Related brands: the brands with most products in this brand's top
-      // categories, preferring the same origin.
+      // categories.
       const topCategorySlugs = categories.slice(0, 3).map((c) => c.slug);
       const related = topCategorySlugs.length
         ? await countBy(
@@ -106,7 +86,6 @@ export const getBrandLinks: RequestHandler = async (req, res) => {
         categories,
         productTypes,
         relatedBrands: related,
-        origin,
         priceRange: priceRange[0] ? { min: priceRange[0].min, max: priceRange[0].max } : null,
       };
     });

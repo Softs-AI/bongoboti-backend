@@ -130,7 +130,6 @@ export const mapProductToMetaItem = (
       brand: clip(product.brand, 100) || FALLBACK_BRAND,
       ...(productType ? { product_type: clip(productType, 750) } : {}),
       ...(variantGroupId(product) ? { item_group_id: variantGroupId(product) } : {}),
-      ...(product.size ? { size: clip(product.size, 200) } : {}),
       // Custom labels let a shop/ad group items by category or brand too.
       ...(product.productCategory
         ? { custom_label_0: clip(product.productCategory, 100) }

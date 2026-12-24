@@ -1,3 +1,4 @@
+import { findByName } from "../../Utils/attributeUtils";
 import { AdminApiError } from "../adminApiClient";
 import type { ToolContext } from "../types";
 import { asRec } from "./read";
@@ -60,29 +61,41 @@ export const brandFields = async (ctx: ToolContext, wanted: string) => {
   };
 };
 
-/** Occasions, fabrics and origin exactly as the shop spells them. */
+export type AttributeArg = { attribute: string; values: string[] };
+
+/**
+ * The chosen values as `optionIds`. Only the named attributes are replaced;
+ * `current` keeps the product's values of every other one.
+ */
 export const optionFields = async (
   ctx: ToolContext,
-  args: { occasions?: string[]; fabrics?: string[]; origin?: string },
+  wanted: AttributeArg[] | undefined,
+  current: string[] = [],
 ) => {
-  const match = async (path: string, what: string, wanted: string[]) => {
-    const rows = listOf(await ctx.api.get(`${path}/get-all`));
-    return wanted.map((name) => {
-      const row = rows.find((r) => same(r.name, name));
-      if (!row) {
+  if (!wanted) return {};
+  const rows = listOf(await ctx.api.get("/attributes"));
+  const ids = new Set(current.map(String));
+  for (const { attribute, values } of wanted) {
+    const row: any = findByName(rows as any[], attribute);
+    if (!row) {
+      throw new AdminApiError(
+        400,
+        `This shop has no attribute named "${attribute.slice(0, 60)}". Existing: ${names(rows) || "none"}.`,
+      );
+    }
+    for (const value of row.values) ids.delete(String(value._id));
+    for (const name of values) {
+      const value: any = findByName(row.values, name);
+      if (!value) {
         throw new AdminApiError(
           400,
-          `This shop has no ${what} named "${name.slice(0, 60)}". Existing: ${names(rows) || "none"}.`,
+          `${row.name} has no value "${name.slice(0, 60)}". Existing: ${names(row.values) || "none"}.`,
         );
       }
-      return String(row.name);
-    });
-  };
-  return {
-    ...(args.occasions ? { occasion: await match("/occasions", "occasion", args.occasions) } : {}),
-    ...(args.fabrics ? { fabric: await match("/fabrics", "fabric", args.fabrics) } : {}),
-    ...(args.origin ? { origin: (await match("/origin", "origin", [args.origin]))[0] } : {}),
-  };
+      ids.add(String(value._id));
+    }
+  }
+  return { optionIds: [...ids] };
 };
 
 /** The product by its code, or null when the shop has none. */

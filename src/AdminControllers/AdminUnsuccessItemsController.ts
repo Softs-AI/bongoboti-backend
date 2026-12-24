@@ -5,9 +5,10 @@ import Checkout from "../Models/CheckoutModel";
 import Order from "../Models/OrderModel";
 import Product from "../Models/ProductsModel";
 import Users from "../Models/UserModels";
+import { attachLabels } from "../Utils/productAttributes";
 
 const UNSUCCESS_PRODUCT_FIELDS =
-  "name price discountPrice mainImageUrl productCategory slug id size deal rating brand isAvailable isPreOrder";
+  "name price discountPrice mainImageUrl productCategory slug id deal rating brand isAvailable isPreOrder optionIds variants";
 const UNSUCCESS_USER_FIELDS =
   "name email mobileNumber deliveryAddress profilePicture";
 
@@ -118,6 +119,7 @@ const getGroupedUnsuccessItems = async (model: any, query: any) => {
       .lean(),
     getOrderSummaries(userIds),
   ]);
+  await attachLabels(products);
   const userMap = new Map(users.map((user: any) => [String(user._id), user]));
   const productMap = new Map(
     products.map((product: any) => [String(product._id), product])
@@ -203,6 +205,10 @@ export const getUnsuccessCheckoutList: RequestHandler = async (req, res) => {
         })
         .lean(),
     ]);
+
+    await attachLabels(
+      checkoutItems.flatMap((item: any) => (item.products ?? []).map((l: any) => l.productDetails)),
+    );
 
     const orderSummaries = await getOrderSummaries(
       checkoutItems

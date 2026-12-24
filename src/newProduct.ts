@@ -1,4 +1,5 @@
 export interface fakeDataType {
+  productType?: string;
   "SL NO:": string;
   BRAND: string;
   Name: string;

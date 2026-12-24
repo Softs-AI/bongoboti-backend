@@ -75,7 +75,6 @@ const PRODUCT_FIELD_LABELS: Record<string, string> = {
   name: "Name",
   slug: "Slug",
   sku: "SKU",
-  size: "Size",
   buyingPrice: "Buying price",
   price: "Price",
   discountPrice: "Discount price",
@@ -86,10 +85,7 @@ const PRODUCT_FIELD_LABELS: Record<string, string> = {
   productCategory: "Category",
   subCategory: "Sub category",
   productType: "Main category",
-  origin: "Origin",
-  occasion: "Occasion",
-  fabric: "Fabric",
-  ingredients: "Ingredients",
+  optionIds: "Attributes",
   details: "Details",
   productDescription: "Description",
   howToUse: "How to use",
@@ -147,7 +143,6 @@ const LONG_TEXT_FIELDS = new Set([
   "productDescription",
   "howToUse",
   "banglaDescription",
-  "ingredients",
 ]);
 
 const MAX_VALUE_LENGTH = 300;
@@ -189,6 +184,7 @@ const display = (field: string, value: any): string => {
   if (Array.isArray(value)) {
     if (field === "variants" || field === "relatedProducts")
       return `${value.length} product${value.length === 1 ? "" : "s"}`;
+    if (field === "optionIds") return `${value.length} value${value.length === 1 ? "" : "s"}`;
     if (field === "images" || field === "faqs")
       return `${value.length} item${value.length === 1 ? "" : "s"}`;
     if (!value.length) return "—";

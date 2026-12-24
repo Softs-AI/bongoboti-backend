@@ -8,8 +8,6 @@ export interface ISetting {
   brandSerial: number;
   categorySerial: number;
   subCategorySerial: number;
-  occasionSerial: number;
-  fabricSerial: number;
 }
 
 const settingSchema = new mongoose.Schema<ISetting>({
@@ -34,14 +32,6 @@ const settingSchema = new mongoose.Schema<ISetting>({
     default: 1,
   },
   subCategorySerial: {
-    type: Number,
-    default: 1,
-  },
-  occasionSerial: {
-    type: Number,
-    default: 1,
-  },
-  fabricSerial: {
     type: Number,
     default: 1,
   },

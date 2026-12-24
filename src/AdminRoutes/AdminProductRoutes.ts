@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   addNewProduct,
+  generateVariants,
   adminBulkUpdateProductSerial,
   adminDeleteProduct,
   adminUpdateSingleProduct,
@@ -15,6 +16,12 @@ import AdminVerify from "../Middleware/adminVerify";
 const router = Router();
 
 router.post("/add-new", TokenVerify, AdminVerify, addNewProduct);
+router.post(
+  "/generate-variants/:productId",
+  TokenVerify,
+  AdminVerify,
+  generateVariants
+);
 router.get("/get-all", TokenVerify, AdminVerify, getAdminProductList);
 router.get("/overview", TokenVerify, AdminVerify, getAdminProductOverview);
 router.get(
