@@ -7,6 +7,7 @@ import Order from "../Models/OrderModel";
 import Product, { SingleProductType } from "../Models/ProductsModel";
 import Users from "../Models/UserModels";
 import { AddNewHistory } from "../Utils/HistoryUtils";
+import { normaliseBdPhone } from "../Utils/phoneNumber";
 import {
   addPoints,
   claimReferralUse,
@@ -562,32 +563,34 @@ export const getSingleOrderDetailsById: RequestHandler = async (req, res) => {
   }
 };
 
+/**
+ * Order tracking is open to anyone, and an order carries a name, an address and
+ * a phone number. So it is shown only to someone who knows both its full number
+ * and the phone it was placed with. A wrong phone answers exactly like an
+ * unknown order, so the reply never confirms that an order number exists.
+ */
 export const getSingleOrderDetailsToTrack: RequestHandler = async (
   req,
   res,
 ) => {
-  const { orderId, phone } = req.query;
+  // Anything but plain text (?phone[$ne]=) is a query operator, not a number.
+  const orderId =
+    typeof req.query.orderId === "string"
+      ? req.query.orderId.trim().toUpperCase()
+      : "";
+  const phone = normaliseBdPhone(req.query.phone);
+
+  if (!orderId || !phone) {
+    return res.status(400).json({
+      message: "Please provide both the order ID and the phone number",
+      status: false,
+    });
+  }
 
   try {
-    const filter: any[] = [];
-
-    if (orderId) {
-      filter.push({ orderId: { $regex: orderId, $options: "i" } });
-    }
-    if (phone) {
-      filter.push({ phoneNumber: { $regex: phone, $options: "i" } });
-    }
-
-    if (!filter.length) {
-      return res.status(400).json({
-        message: "Please provide an order ID or phone number",
-        status: false,
-      });
-    }
-
-    const orderDetails = await Order.findOne({ $or: filter }).sort({
-      createdAt: -1,
-    });
+    const order = await Order.findOne({ orderId });
+    const orderDetails =
+      order && normaliseBdPhone(order.phoneNumber) === phone ? order : null;
 
     return res.status(200).json({
       message: "Order details retrieved successfully for track",
