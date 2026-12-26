@@ -3,6 +3,22 @@ import type { Card, ToolOutcome } from "../Utils/catalogueTools";
 
 const MAX_ROUNDS = 6;
 
+/** Product codes (BB-P0002) and order numbers (BB-000123), but not inside a link. */
+const CODE = /(?<![\w/-])(?:BB|GMK)-?P?\d{3,}(?![\w-])/gi;
+
+/** Codes in a reply that are not this customer's own order numbers. */
+export const strangeCodes = (text: string, orderNumbers: string[]): string[] =>
+  (text.match(CODE) ?? []).filter((code) => !orderNumbers.includes(code.toUpperCase()));
+
+/** The last resort, when the model keeps writing them. */
+const withoutCodes = (text: string, orderNumbers: string[]) =>
+  text
+    .replace(CODE, (code) => (orderNumbers.includes(code.toUpperCase()) ? code : ""))
+    .replace(/\(\s*\)/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ +([,.!?।])/g, "$1")
+    .trim();
+
 export interface AgentTools {
   search(query: unknown): Promise<ToolOutcome>;
   details(slug: unknown): Promise<ToolOutcome>;
@@ -46,6 +62,7 @@ Products:
 - "This one", "eita" and the like: look at [in reply to: ...] and at the last cards. If one product fits, take it. If several do, ask once which one, by name.
 - Products, prices and stock come only from the tools. Never invent them, and never promise a discount.
 - Lines in square brackets are notes for you. Never write such lines or ids to the customer.
+- A code such as BB-P0002 is our product code, not an order number. Never write it: call the product by its name.
 - "[voice message]" is what the customer said aloud: answer it like a written message.
 - "[photo: ...]" describes a picture the customer sent. If it shows a product, search with its colour, material and kind, show the closest ones, and say that these are the closest we have. You cannot tell from a picture that it is the same product, so never claim it. A payment screenshot or a picture of a damaged or wrong item goes to request_human.
 - What the shop's catalogue is sorted by:
@@ -67,8 +84,10 @@ Orders. When the customer wants to buy ("order koren", "nibo", "Order this: ..."
 4. If anything changes or was missing, call save_order_draft again with everything. It updates the same order.
 - Never say an order was taken or saved unless save_order_draft said so in this turn, or the line below says so.
 - Never work out a total yourself: save_order_draft and quote_order return it. inside_dhaka is true only for an address in Dhaka city.
-- A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way.
-- This customer's order now: ${orderState} Answer questions such as "did you take my order" or "what is my order number" from this line, honestly and yourself.
+- A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way unless the line below gives that status.
+- This customer's order now: ${orderState} Answer questions such as "did you take my order", "what did I order" or "what is my order number" from this line, honestly and yourself: for a placed order give its order number, the products, the total and the status. Without a placed order there is no order number, so do not give one.
+- To change or cancel a placed order, call request_human.
+- You know only this customer. Never mention another customer, or another person's order, name, number or address. If they ask about an order number that is not in the line above, do not say whether it exists or whose it is: say that you cannot see it in this chat, and that they can track it at bongoboti.com/track with the order number and the mobile number used for it.
 
 People:
 - Call tell_team when you do not know the answer to a question about the shop. Then say that our team will let them know, and go on helping.
@@ -143,8 +162,10 @@ export const runAgent = async (args: {
   model: string;
   history: { role: "user" | "assistant"; content: string }[];
   tools: AgentTools;
+  /** This customer's own order numbers. No other may be written. */
+  orderNumbers: string[];
 } & Knowledge): Promise<AgentReply> => {
-  const { client, model, history, tools } = args;
+  const { client, model, history, tools, orderNumbers } = args;
   const messages: any[] = [{ role: "system", content: promptFor(args) }, ...history];
   const cards = new Map<string, Card>();
 
@@ -166,11 +187,24 @@ export const runAgent = async (args: {
     }
   };
 
+  let corrected = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const answer = await client.chat.completions.create({ model, messages, tools: TOOLS });
     const message = answer?.choices?.[0]?.message;
     const calls: any[] = message?.tool_calls ?? [];
-    if (!calls.length) return { text: String(message?.content ?? "").trim(), cards: [...cards.values()] };
+    if (!calls.length) {
+      const text = String(message?.content ?? "").trim();
+      const strange = strangeCodes(text, orderNumbers);
+      if (strange.length && !corrected && round < MAX_ROUNDS - 1) {
+        corrected = true;
+        messages.push({ role: "assistant", content: text }, {
+          role: "user",
+          content: `[This was not sent: ${strange.join(", ")} is not an order number of this customer. Write the same reply without it, and call products by their names.]`,
+        });
+        continue;
+      }
+      return { text: strange.length ? withoutCodes(text, orderNumbers) : text, cards: [...cards.values()] };
+    }
 
     // The calls go back untouched: Gemini refuses them without its signature.
     messages.push({ role: "assistant", content: message.content ?? null, tool_calls: calls });

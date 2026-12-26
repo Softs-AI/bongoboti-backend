@@ -22,6 +22,8 @@ export interface MessengerConversationDocument extends Document {
   answeredUpTo?: Date;
   /** When an admin last turned a draft from here into an order. */
   orderedAt?: Date;
+  /** The orders made from this customer's drafts. The AI may name only these. */
+  orders: mongoose.Types.ObjectId[];
 }
 
 const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
@@ -40,6 +42,7 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     lastCustomerMessageAt: { type: Date },
     answeredUpTo: { type: Date },
     orderedAt: { type: Date },
+    orders: [{ type: Schema.Types.ObjectId, ref: "Order" }],
   },
   { timestamps: true },
 );

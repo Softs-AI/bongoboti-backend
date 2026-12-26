@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chargeText, checkDraft, mergeNotes, quoteItems } from "../messenger/orderDraft";
+import { chargeText, checkDraft, describeOrder, mergeNotes, quoteItems } from "../messenger/orderDraft";
 import { readPlace } from "../messenger/place";
 
 const products = new Map([
@@ -76,4 +76,9 @@ test("the customer is told the charge for their address and the total", () => {
   assert.match(far.latin, /Nakla, Sherpur.*baire.*150 taka.*2750 taka/);
   assert.match(far.text, /বাইরে.*১৫০ টাকা.*২,৭৫০ টাকা/);
   assert.match(chargeText("Mirpur", 2600, true).latin, /bhitore.*80 taka.*2680 taka/);
+});
+
+test("a placed order is described with its number, products, total and status", () => {
+  const order = { orderId: "BB-000123", orderStatus: "Pending", products: [{ quantity: 2, name: "Red one" }], totalAmount: 2680, deliveryAddress: "House 1, Dhaka" };
+  assert.equal(describeOrder(order), "Order number BB-000123, status Pending: 2 x Red one. Total 2680 BDT, to House 1, Dhaka.");
 });

@@ -1,6 +1,7 @@
 import { isValidObjectId } from "mongoose";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
+import Order from "../Models/OrderModel";
 import Product from "../Models/ProductsModel";
 import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
@@ -117,28 +118,55 @@ export const mergeNotes = (notes: any[], message: string, time: Date) => [
 ];
 
 /** Called when an order used up a draft, so a later change does not become a second order. */
-export const draftBecameOrder = async (sessionId: unknown) => {
+export const draftBecameOrder = async (sessionId: unknown, order?: unknown) => {
   if (typeof sessionId !== "string" || !sessionId.startsWith(DRAFT_PREFIX)) return;
   const _id = sessionId.slice(DRAFT_PREFIX.length);
-  if (isValidObjectId(_id)) await MessengerConversation.updateOne({ _id }, { $set: { orderedAt: new Date() } });
+  if (!isValidObjectId(_id)) return;
+  await MessengerConversation.updateOne(
+    { _id },
+    { $set: { orderedAt: new Date() }, ...(order ? { $addToSet: { orders: order } } : {}) },
+  );
 };
 
-/** What the AI may tell the customer about their order. */
-export const orderStateFor = async (conversationId: string): Promise<string> => {
+const MAX_ORDERS = 3;
+
+/** A placed order in words. Exported for tests. */
+export const describeOrder = (order: any): string => {
+  const items = (order.products ?? []).map((p: any) => `${p.quantity} x ${p.name}`).join(", ");
+  return `Order number ${order.orderId}, status ${order.orderStatus}: ${items}. Total ${order.totalAmount} BDT, to ${order.deliveryAddress}.`;
+};
+
+export interface OrderState {
+  text: string;
+  /** The only order numbers this customer may be told. */
+  orderNumbers: string[];
+}
+
+/** What the AI may tell the customer about their orders, and only theirs. */
+export const orderStateFor = async (conversationId: string): Promise<OrderState> => {
   const [draft, conversation]: [any, any] = await Promise.all([
     IncompleteOrders.findOne({ sessionId: draftSessionId(conversationId) })
       .populate("products.productDetails", "id name price discountPrice")
       .lean(),
-    MessengerConversation.findById(conversationId).select("orderedAt").lean(),
+    MessengerConversation.findById(conversationId).select("orderedAt orders").lean(),
   ]);
+  const placed: any[] = conversation?.orders?.length
+    ? await Order.find({ _id: { $in: conversation.orders } })
+        .sort({ createdAt: -1 })
+        .limit(MAX_ORDERS)
+        .select("orderId orderStatus products totalAmount deliveryAddress")
+        .lean()
+    : [];
+  const parts = placed.length ? [`Placed, newest first: ${placed.map(describeOrder).join(" ")}`] : [];
   if (draft) {
     const items = draft.products
       .filter((p: any) => p.productDetails)
       .map((p: any) => `${p.quantity} x ${p.productDetails.name} (id ${p.productDetails.id})`);
-    return `Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`;
+    parts.push(`Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`);
+  } else if (!placed.length && conversation?.orderedAt) {
+    parts.push("Our team has turned this customer's request into an order. For anything about it, call request_human.");
   }
-  if (conversation?.orderedAt) return "Our team has turned this customer's request into an order. For anything about it, call request_human.";
-  return "Nothing is saved yet.";
+  return { text: parts.join(" ") || "Nothing is saved yet.", orderNumbers: placed.map((o) => o.orderId) };
 };
 
 interface Settled {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runAgent } from "../messenger/agent";
+import { runAgent, strangeCodes } from "../messenger/agent";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
 
 const job = { conversationId: "c", messageId: "m1" };
@@ -109,7 +109,7 @@ const tools = {
   saveDraft: async () => ({ content: "saved" }),
   tellTeam: async () => undefined,
 };
-const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", askedTeam: "", history: [{ role: "user" as const, content: "hi" }], tools };
+const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", askedTeam: "", orderNumbers: ["BB-000123"], history: [{ role: "user" as const, content: "hi" }], tools };
 
 test("the agent uses tools, returns cards and sends Gemini's signature back", async () => {
   const { client, seen } = clientOf(
@@ -160,4 +160,23 @@ test("a model that never stops calling tools ends in a handover", async () => {
   const { client, seen } = clientOf(...loop);
   assert.ok((await runAgent({ ...base, client })).handover);
   assert.equal(seen.length, 6);
+});
+
+test("only the customer's own order number counts as theirs", () => {
+  const own = ["BB-000123"];
+  assert.deepEqual(strangeCodes("Apnar order number BB-000123, total 2,680 taka", own), []);
+  assert.deepEqual(strangeCodes("Order BB-000124 ar BB-P0002", own), ["BB-000124", "BB-P0002"]);
+  assert.deepEqual(strangeCodes("Call 01712345678, bongoboti.com/products/saree-bb-p0002", own), []);
+});
+
+test("a reply with somebody else's order number is written again", async () => {
+  const { client, seen } = clientOf({ content: "Apnar order BB-000999" }, { content: "Apnar kono order ekhono nei" });
+  assert.equal((await runAgent({ ...base, client })).text, "Apnar kono order ekhono nei");
+  assert.match(seen[1].messages[seen[1].messages.length - 1].content, /BB-000999 is not an order number of this customer/);
+});
+
+test("a code that stays is taken out, the customer's own number is not", async () => {
+  const text = "Mint Green Saree (BB-P0002), order BB-000123";
+  const { client } = clientOf({ content: text }, { content: text });
+  assert.equal((await runAgent({ ...base, client })).text, "Mint Green Saree , order BB-000123".replace(" ,", ","));
 });
