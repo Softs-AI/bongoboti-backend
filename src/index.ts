@@ -17,6 +17,7 @@ import { requestMetricsMiddleware } from "./Utils/RequestMetrics";
 import { startRealtimeTrafficBroadcast } from "./Utils/RealtimeTrafficBroadcaster";
 import { startEventLoopMonitor } from "./Utils/ProcessHealth";
 import { startBirthdayGreetingScheduler } from "./Utils/BirthdayGreeting";
+import { startMessengerWorker } from "./messenger/queue";
 // import "./workers/orderWorker";
 
 // Workers can share any TCP connection
@@ -45,6 +46,8 @@ app.use(
 
 // AI prompts (product details, Bangla copy) can pass the default 100 KB.
 app.use("/v1/admin/ai", express.json({ limit: "1mb" }));
+// Meta signs the exact bytes of its webhook, so that body stays unparsed.
+app.use("/v1/messenger/webhook", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Browser origins allowed to call the API. Hardcoded defaults cover local dev
@@ -89,7 +92,8 @@ const corsOptions = {
 app.use(cors(corsOptions)); // Apply CORS middleware
 
 app.use(errorHandler);
-app.use(morgan("tiny"));
+// Meta's webhook check carries the verify token in its address.
+app.use(morgan("tiny", { skip: (req: any) => req.originalUrl.startsWith("/v1/messenger/webhook") }));
 // Samples latency/error rate for the admin System Health page.
 app.use(requestMetricsMiddleware);
 
@@ -123,6 +127,7 @@ mongoose
       startEventLoopMonitor();
       startRealtimeTrafficBroadcast();
       startBirthdayGreetingScheduler();
+      startMessengerWorker();
     })
   )
   .catch(() => console.log("Database Connection Failed"));

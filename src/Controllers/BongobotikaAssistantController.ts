@@ -1,7 +1,5 @@
-import { describeProduct, matchingValues } from "../Utils/attributeUtils";
-import { getAttributes } from "../Utils/attributeStore";
 import { RequestHandler } from "express";
-import Product from "../Models/ProductsModel";
+import { Card, getProductDetails, pickShown, searchProducts, ToolOutcome } from "../Utils/catalogueTools";
 import { OpenAiError, isOpenAiConfigured, streamChatCompletion } from "../Utils/openAi";
 import {
   isServerRequest,
@@ -36,9 +34,6 @@ const MODEL = "gpt-5-mini";
 const MAX_TOOL_ROUNDS = 6;
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 1000;
-const MAX_SEARCH_RESULTS = 12;
-const MAX_SHOWN_PRODUCTS = 6;
-const MAX_DETAIL_CHARS = 700;
 
 /* ------------------------------- rate limit ------------------------------- */
 
@@ -163,142 +158,15 @@ const ASSISTANT_TOOLS = [
   },
 ];
 
-type Card = {
-  _id: string;
-  id: string;
-  slug: string;
-  name: string;
-  price: number;
-  discountPrice: number;
-  mainImageUrl: string;
-  brand: string;
-  productCategory: string;
-  isAvailable: boolean;
-  variants: string[];
-};
-
-const CARD_FIELDS =
-  "_id id slug name price discountPrice mainImageUrl brand productCategory isAvailable variants";
-
-const toCard = (p: any): Card => ({
-  _id: String(p._id),
-  id: p.id,
-  slug: p.slug,
-  name: p.name,
-  price: p.price,
-  discountPrice: p.discountPrice,
-  mainImageUrl: p.mainImageUrl,
-  brand: p.brand,
-  productCategory: p.productCategory,
-  isAvailable: Boolean(p.isAvailable),
-  variants: (p.variants ?? []).map(String),
-});
-
-const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Product copy is stored as HTML; the model only needs the words. */
-const plainText = (value: unknown) =>
-  typeof value === "string"
-    ? value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL_CHARS)
-    : undefined;
-
-type ToolOutcome = { content: string; isError?: boolean; shown?: Card[] };
-
 const runTool = async (
   name: string,
   args: Record<string, unknown>,
   known: Map<string, Card>,
 ): Promise<ToolOutcome> => {
   try {
-    if (name === "search_products") {
-      const query = typeof args.query === "string" ? args.query.trim().slice(0, 100) : "";
-      if (!query) return { content: "query must be a non-empty string", isError: true };
-
-      // Same matching as the site search: every word, in any field.
-      const words = query.split(/\s+/).filter(Boolean).map(escapeRegex);
-      const attributes = await getAttributes();
-      const filter = {
-        $and: words.map((word) => ({
-          $or: [
-            { name: { $regex: word, $options: "i" } },
-            { brand: { $regex: word, $options: "i" } },
-            { optionIds: { $in: matchingValues(word, attributes).map((m) => m.value._id) } },
-          ],
-        })),
-      };
-      const [total, results] = await Promise.all([
-        Product.countDocuments(filter),
-        // In stock first: a stocked alternative is a better first pick.
-        Product.find(filter).sort({ isAvailable: -1 }).limit(MAX_SEARCH_RESULTS).select(CARD_FIELDS).lean(),
-      ]);
-      results.forEach((p: any) => known.set(p.id, toCard(p)));
-      if (!results.length) {
-        return { content: `No products matched "${query}". Try a broader keyword.` };
-      }
-      return {
-        content: JSON.stringify({
-          total_matches: total,
-          products: results.map((p: any) => ({
-            id: p.id,
-            slug: p.slug,
-            name: p.name,
-            brand: p.brand,
-            category: p.productCategory,
-            price_bdt: p.discountPrice || p.price,
-            in_stock: Boolean(p.isAvailable),
-          })),
-        }),
-      };
-    }
-
-    if (name === "get_product_details") {
-      const slug = typeof args.slug === "string" ? args.slug.trim() : "";
-      if (!slug) return { content: "slug must be a non-empty string", isError: true };
-      const p: any = await Product.findOne({ slug }).select("-buyingPrice").lean();
-      if (!p?.id) return { content: `No product with slug "${slug}".`, isError: true };
-      known.set(p.id, toCard(p));
-      return {
-        content: JSON.stringify({
-          id: p.id,
-          name: p.name,
-          brand: p.brand,
-          category: p.productCategory,
-          price_bdt: p.discountPrice || p.price,
-          in_stock: Boolean(p.isAvailable),
-          attributes: describeProduct(p.optionIds, await getAttributes()).map((a) => ({
-            name: a.name,
-            values: a.values.map((v) => v.name),
-          })),
-          details: plainText(p.details ?? p.productDescription),
-          how_to_use: plainText(p.howToUse),
-        }),
-      };
-    }
-
-    if (name === "show_products") {
-      const ids = Array.isArray(args.product_ids)
-        ? args.product_ids.filter((id): id is string => typeof id === "string")
-        : [];
-      const shown = [...new Set(ids)]
-        .map((id) => known.get(id))
-        .filter((p): p is Card => Boolean(p))
-        .slice(0, MAX_SHOWN_PRODUCTS);
-      const unknown = ids.filter((id) => !known.has(id));
-      if (!shown.length) {
-        return {
-          content:
-            "None of those IDs came from a search in this turn, so nothing was shown. Search first, then show IDs from the results.",
-          isError: true,
-        };
-      }
-      return {
-        content: `Shown to the customer: ${shown.map((p) => `${p.id} ${p.name}`).join("; ")}.${
-          unknown.length ? ` Not shown (not from a search): ${unknown.join(", ")}.` : ""
-        }`,
-        shown,
-      };
-    }
-
+    if (name === "search_products") return await searchProducts(args.query, known);
+    if (name === "get_product_details") return await getProductDetails(args.slug, known);
+    if (name === "show_products") return pickShown(args.product_ids, known);
     return { content: `Unknown tool: ${name}`, isError: true };
   } catch (error) {
     console.error(`Assistant tool ${name} failed:`, error);

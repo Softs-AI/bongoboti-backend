@@ -1,4 +1,5 @@
 // import { Worker } from "bullmq";
+import { draftBecameOrder } from "../messenger/orderDraft";
 import mongoose from "mongoose";
 // import { bullRedisConnection } from "./redisConnection";
 
@@ -117,7 +118,7 @@ export const processOrderBackground = async (
     let deletedOrder = null;
 
     // 1️⃣ Try deleting by sessionId first
-    if (sessionId) {
+    if (sessionId && typeof sessionId === "string") {
       deletedOrder = await IncompleteOrders.findOneAndDelete({
         sessionId,
       });
@@ -137,6 +138,8 @@ export const processOrderBackground = async (
         console.log("🗑 Deleted incomplete order by phoneNumber");
       }
     }
+
+    await draftBecameOrder(deletedOrder?.sessionId);
 
     // Optional debug
     if (!deletedOrder) {

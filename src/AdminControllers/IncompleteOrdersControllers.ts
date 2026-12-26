@@ -1,6 +1,7 @@
 import { RequestHandler } from "express";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Order from "../Models/OrderModel";
+import { DRAFT_PREFIX } from "../messenger/orderDraft";
 import { attachLabels } from "../Utils/productAttributes";
 
 export const createOrUpdateIncompleteOrder: RequestHandler = async (
@@ -21,6 +22,11 @@ export const createOrUpdateIncompleteOrder: RequestHandler = async (
 
     if (!sessionId) {
       return res.status(400).json({ message: "sessionId is required" });
+    }
+    // This route has no login: a query object, or a Messenger draft's id, would
+    // open somebody else's order.
+    if (typeof sessionId !== "string" || sessionId.startsWith(DRAFT_PREFIX)) {
+      return res.status(400).json({ message: "sessionId is not valid" });
     }
 
     const normalizedPhoneNumber = String(phoneNumber || "").trim();
@@ -252,6 +258,8 @@ export const deleteIncompleteOrdersByPhoneNumber: RequestHandler = async (
 
     const deleteResult = await IncompleteOrders.deleteMany({
       phoneNumber,
+      // No login here either: Messenger drafts are only for staff to remove.
+      sessionId: { $not: new RegExp(`^${DRAFT_PREFIX}`) },
     });
 
     if (!deleteResult.deletedCount) {

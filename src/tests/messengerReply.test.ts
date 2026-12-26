@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runAgent } from "../messenger/agent";
+import { answerConversation, HANDOVER_TEXT, ReplyDeps } from "../messenger/replyJob";
+
+const job = { conversationId: "c", messageId: "m1" };
+
+const setup = (patch: Partial<ReplyDeps> = {}) => {
+  const log = { texts: [] as string[], cards: 0, handovers: [] as string[], saved: [] as string[] };
+  const deps: ReplyDeps = {
+    isAiOn: async () => true,
+    unanswered: async () => [{ id: "m1", text: "hi", attachments: [] }],
+    aiRepliesLastHour: async () => 0,
+    think: async () => ({ text: "hello", cards: [] }),
+    typing: async () => undefined,
+    sendText: async (_c, text) => { log.texts.push(text); },
+    sendCards: async () => { log.cards++; },
+    markAnswered: async (_c, id) => { log.saved.push(id); },
+    handover: async (_c, reason) => { log.handovers.push(reason); },
+    ...patch,
+  };
+  return { deps, log };
+};
+
+test("a normal message gets one reply", async () => {
+  const { deps, log } = setup();
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual(log.texts, ["hello"]);
+  assert.deepEqual(log.saved, ["m1"]);
+});
+
+test("nothing is said when AI is off, or a newer message or nothing is waiting", async () => {
+  for (const patch of [
+    { isAiOn: async () => false },
+    { unanswered: async () => [] },
+    { unanswered: async () => [{ id: "m1", text: "a", attachments: [] }, { id: "m2", text: "b", attachments: [] }] },
+    { unanswered: async () => [{ id: "m1", text: "", attachments: [{ type: "sticker", url: "" }] }] },
+  ]) {
+    const { deps, log } = setup(patch);
+    assert.equal(await answerConversation(job, deps), "skipped");
+    assert.deepEqual([log.texts, log.handovers], [[], []]);
+  }
+});
+
+test("a reply is dropped when a message arrives or staff take over meanwhile", async () => {
+  let thought = false;
+  const think = async () => { thought = true; return { text: "stale", cards: [] }; };
+  for (const patch of [
+    { think, unanswered: async () => [{ id: thought ? "m2" : "m1", text: "a", attachments: [] }] },
+    { think, isAiOn: async () => !thought },
+  ]) {
+    thought = false;
+    const { deps, log } = setup(patch);
+    assert.equal(await answerConversation(job, deps), "skipped");
+    assert.deepEqual(log.texts, []);
+  }
+});
+
+test("photos, limits, failures and empty replies go to a person", async () => {
+  for (const patch of [
+    // The question often comes right after the photo.
+    { unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "image", url: "u" }] }, { id: "m1", text: "price?", attachments: [] }] },
+    { aiRepliesLastHour: async () => 30 },
+    { think: async () => { throw new Error("down"); } },
+    { think: async () => ({ text: " ", cards: [] }) },
+    { think: async () => ({ text: "", cards: [], handover: "wants a person" }) },
+  ]) {
+    const { deps, log } = setup(patch);
+    assert.equal(await answerConversation(job, deps), "handover");
+    assert.equal(log.handovers.length, 1);
+    assert.deepEqual(log.texts, [HANDOVER_TEXT]);
+  }
+});
+
+test("an admin is told even when Meta refuses to send", async () => {
+  const { deps, log } = setup({ sendText: async () => { throw new Error("window closed"); } });
+  assert.equal(await answerConversation(job, deps), "handover");
+  assert.equal(log.handovers.length, 1);
+});
+
+/* agent */
+const clientOf = (...replies: any[]) => {
+  const seen: any[] = [];
+  return { seen, client: { chat: { completions: { create: async (args: any) => {
+    seen.push(JSON.parse(JSON.stringify(args)));
+    return { choices: [{ message: replies.shift() }] };
+  } } } } };
+};
+const callOf = (name: string, args: object) => ({ id: name, type: "function", extra_content: { google: { thought_signature: "sig" } }, function: { name, arguments: JSON.stringify(args) } });
+const tools = {
+  search: async (q: unknown) => ({ content: `found ${q}` }),
+  details: async () => ({ content: "" }),
+  show: () => ({ content: "shown", shown: [{ id: "A" } as any] }),
+  quote: async () => ({ content: "100 BDT" }),
+  saveDraft: async () => ({ content: "saved" }),
+};
+const base = { model: "m", shopFacts: "Delivery in 3 days", history: [{ role: "user" as const, content: "hi" }], tools };
+
+test("the agent uses tools, returns cards and sends Gemini's signature back", async () => {
+  const { client, seen } = clientOf(
+    { content: null, tool_calls: [callOf("search_products", { query: "red" })] },
+    { content: null, tool_calls: [callOf("show_products", { product_ids: ["A"] })] },
+    { content: "Here you go" },
+  );
+  const result = await runAgent({ ...base, client });
+  assert.equal(result.text, "Here you go");
+  assert.equal(result.cards.length, 1);
+  assert.match(seen[0].messages[0].content, /Delivery in 3 days/);
+  const sent = seen[1].messages;
+  assert.equal(sent[sent.length - 2].tool_calls[0].extra_content.google.thought_signature, "sig");
+  assert.equal(sent[sent.length - 1].content, "found red");
+});
+
+test("asking for a person ends the run with the reason", async () => {
+  const { client } = clientOf({ content: null, tool_calls: [callOf("request_human", { reason: "refund" })] });
+  assert.equal((await runAgent({ ...base, client })).handover, "refund");
+});
+
+test("a model that never stops calling tools ends in a handover", async () => {
+  const loop = Array.from({ length: 10 }, () => ({ content: null, tool_calls: [callOf("search_products", { query: "x" })] }));
+  const { client, seen } = clientOf(...loop);
+  assert.ok((await runAgent({ ...base, client })).handover);
+  assert.equal(seen.length, 6);
+});

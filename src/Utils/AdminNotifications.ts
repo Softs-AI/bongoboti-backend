@@ -19,7 +19,7 @@ interface CreateParams {
   severity?: AdminNotificationSeverity;
   title: string;
   message: string;
-  entityType: "order" | "product";
+  entityType: "order" | "product" | "conversation";
   entityId?: string;
   entityLabel?: string;
   link?: string;

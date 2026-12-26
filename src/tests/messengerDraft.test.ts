@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkDraft, mergeNotes, quoteItems } from "../messenger/orderDraft";
+
+const products = new Map([
+  ["A", { _id: "oa", name: "Red one", price: 1500, discountPrice: 1300, isAvailable: true }],
+  ["B", { _id: "ob", name: "Gone one", price: 900, discountPrice: 0, isAvailable: false }],
+]);
+const good = { name: "Rina", phone: "০১৭১২৩৪৫৬৭৮", address: "House 1, Dhaka", items: [{ product_id: "A", quantity: 2 }] };
+const problem = (patch: object) => {
+  const result = checkDraft({ ...good, ...patch }, products);
+  assert.equal(result.ok, false);
+  return result.ok ? "" : result.problem;
+};
+
+test("Bangla digits are accepted and the total comes from our prices", () => {
+  const result = checkDraft(good, products);
+  assert.ok(result.ok);
+  assert.equal(result.draft.phoneNumber, "01712345678");
+  assert.equal(result.subtotal, 2600);
+  assert.deepEqual(result.draft.products, [{ productDetails: "oa", quantity: 2 }]);
+});
+
+test("missing or wrong details are refused", () => {
+  assert.match(problem({ phone: "0171234" }), /mobile/i);
+  assert.match(problem({ name: " " }), /name/i);
+  assert.match(problem({ address: "" }), /address/i);
+  assert.match(problem({ items: [] }), /product/i);
+  assert.match(problem({ items: [{ product_id: "Z", quantity: 1 }] }), /Z/);
+  assert.match(problem({ items: [{ product_id: "B", quantity: 1 }] }), /Gone one/);
+  for (const quantity of [0, 21, 1.5, "2"]) assert.match(problem({ items: [{ product_id: "A", quantity }] }), /quantity/i);
+  assert.equal(checkDraft(null, products).ok, false);
+});
+
+test("the same product twice becomes one line", () => {
+  const items = [{ product_id: "A", quantity: 1 }, { product_id: "A", quantity: 2 }];
+  const result = checkDraft({ ...good, items }, products);
+  assert.ok(result.ok);
+  assert.deepEqual(result.draft.products, [{ productDetails: "oa", quantity: 3 }]);
+});
+
+test("a quote has our total and the delivery charge that orders use", () => {
+  const quote = quoteItems([{ product_id: "A", quantity: 2 }], products);
+  assert.match(quote.content, /2600 BDT/);
+  assert.match(quote.content, /80 BDT/);
+  assert.match(quote.content, /150 BDT/);
+  assert.equal(quoteItems([{ product_id: "B", quantity: 1 }], products).isError, true);
+});
+
+test("the AI's note is replaced and staff notes stay", () => {
+  const staff = { name: "Admin", message: "called", time: new Date(1) };
+  const old = { name: "Messenger AI", message: "old", time: new Date(0) };
+  assert.deepEqual(mergeNotes([old, staff], "new", new Date(2)), [staff, { name: "Messenger AI", message: "new", time: new Date(2) }]);
+});

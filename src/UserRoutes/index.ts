@@ -25,6 +25,7 @@ import WalletRoutes from "./WalletRoutes";
 import WishlistRoutes from "./WishlistRoutes";
 
 import AttributeRoutes from "./AttributeRoutes";
+import MessengerRoutes from "./MessengerRoutes";
 
 const router = Router();
 
@@ -54,4 +55,6 @@ router.use("/advance-payments", AdvancePaymentRoutes);
 router.use("/wallet", WalletRoutes);
 
 router.use("/attributes", AttributeRoutes);
+router.use("/messenger", MessengerRoutes);
+
 export default router;

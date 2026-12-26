@@ -1,0 +1,79 @@
+import type { Card } from "../Utils/catalogueTools";
+import type { AgentReply } from "./agent";
+import type { Attachment } from "./events";
+
+const MAX_REPLIES_PER_HOUR = 30;
+export const HANDOVER_TEXT = "ধন্যবাদ। আমাদের একজন প্রতিনিধি শিগগিরই আপনাকে উত্তর দেবেন।";
+
+export interface ReplyJob {
+  conversationId: string;
+  /** The customer message that caused this job. */
+  messageId: string;
+}
+
+export interface ReplyDeps {
+  /** For the Page and for this conversation. */
+  isAiOn(conversationId: string): Promise<boolean>;
+  unanswered(conversationId: string): Promise<{ id: string; text: string; attachments: Attachment[] }[]>;
+  aiRepliesLastHour(conversationId: string): Promise<number>;
+  think(conversationId: string): Promise<AgentReply>;
+  typing(conversationId: string): Promise<void>;
+  /** Both send and save. */
+  sendText(conversationId: string, text: string): Promise<void>;
+  sendCards(conversationId: string, cards: Card[]): Promise<void>;
+  markAnswered(conversationId: string, messageId: string): Promise<void>;
+  /** Turns AI off here and tells the admins. */
+  handover(conversationId: string, reason: string): Promise<void>;
+}
+
+/** Answers the customer once, or passes the conversation to a person. */
+export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promise<"sent" | "skipped" | "handover"> => {
+  const { conversationId, messageId } = job;
+
+  /** What still waits, or null when this job is not the one to answer. */
+  const waiting = async () => {
+    if (!(await deps.isAiOn(conversationId))) return null;
+    const messages = await deps.unanswered(conversationId);
+    return messages[messages.length - 1]?.id === messageId ? messages : null;
+  };
+
+  const handOver = async (reason: string) => {
+    // The admin first: the customer's message may fail to go out.
+    await deps.handover(conversationId, reason);
+    await deps.markAnswered(conversationId, messageId);
+    await deps.sendText(conversationId, HANDOVER_TEXT).catch(() => undefined);
+    return "handover" as const;
+  };
+
+  const messages = await waiting();
+  if (!messages) return "skipped";
+  const file = messages.flatMap((m) => m.attachments).find((a) => a.type !== "sticker");
+  if (file) return handOver(`The customer sent an attachment (${file.type})`);
+  if (messages.every((m) => !m.text.trim())) {
+    await deps.markAnswered(conversationId, messageId);
+    return "skipped";
+  }
+  if ((await deps.aiRepliesLastHour(conversationId)) >= MAX_REPLIES_PER_HOUR) {
+    return handOver("Too many AI replies in one hour");
+  }
+
+  await deps.typing(conversationId);
+  const reply = await deps.think(conversationId).catch((error: any): AgentReply => {
+    console.error(`messenger: AI failed (${error?.name ?? "Error"} ${error?.status ?? ""})`);
+    return { text: "", cards: [], handover: "The AI did not answer" };
+  });
+
+  // Thinking takes seconds: a new message or a staff reply makes this one stale.
+  if (!(await waiting())) return "skipped";
+  if (reply.handover) return handOver(reply.handover);
+  if (!reply.text.trim() && !reply.cards.length) return handOver("The AI had no answer");
+
+  try {
+    if (reply.text.trim()) await deps.sendText(conversationId, reply.text.trim());
+    if (reply.cards.length) await deps.sendCards(conversationId, reply.cards);
+  } catch (error: any) {
+    return handOver(`Meta did not accept the AI's reply: ${String(error?.message ?? "").slice(0, 200)}`);
+  }
+  await deps.markAnswered(conversationId, messageId);
+  return "sent";
+};

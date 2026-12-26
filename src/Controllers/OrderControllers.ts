@@ -1,3 +1,4 @@
+import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 import { labelsFor } from "../Utils/productAttributes";
 import { RequestHandler } from "express";
 import { Types } from "mongoose";
@@ -214,8 +215,8 @@ export const createNewOrderUnified: RequestHandler = async (req, res) => {
       req.body?.delivery === "free"
         ? 0
         : req.body?.delivery === "inside dhaka"
-          ? 80
-          : 150;
+          ? DELIVERY_CHARGES.insideDhaka
+          : DELIVERY_CHARGES.outsideDhaka;
     const products: any[] = [];
     let productPrice = 0;
     let discount = 0;

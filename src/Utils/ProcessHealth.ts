@@ -1,3 +1,4 @@
+import { withTimeout } from "./withTimeout";
 import mongoose from "mongoose";
 import os from "os";
 
@@ -124,17 +125,6 @@ export const readMongoHealth = async () => {
 };
 
 /* --------------------------------- redis -------------------------------- */
-
-/** ioredis and BullMQ wait forever for a server that is down; the page can't. */
-const PROBE_TIMEOUT_MS = 2000;
-
-const withTimeout = <T>(work: Promise<T>, message: string): Promise<T> => {
-  let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), PROBE_TIMEOUT_MS);
-  });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
-};
 
 export const readRedisHealth = async () => {
   const base = {
