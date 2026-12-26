@@ -137,13 +137,11 @@ export const fetchProfileName = async (c: PageAccess, psid: string): Promise<str
 
 type AppAccess = PageAccess & { appId: string; appSecret: string };
 
-const NEEDED_PERMISSIONS = ["pages_messaging", "pages_manage_metadata"];
-
 /**
  * Asks Meta what the token is. Reading the Page itself would need
  * pages_read_engagement, a permission that answering messages does not.
  */
-export const testConnection = async (c: AppAccess): Promise<{ pageName: string }> => {
+export const testConnection = async (c: AppAccess): Promise<{ pageName: string; maySubscribe: boolean }> => {
   const answer = await call("get", "debug_token", `${c.appId}|${c.appSecret}`, { input_token: c.pageToken });
   const token = answer?.data ?? {};
   if (!token.is_valid) {
@@ -152,11 +150,18 @@ export const testConnection = async (c: AppAccess): Promise<{ pageName: string }
   if (token.profile_id && String(token.profile_id) !== c.pageId) {
     throw new MetaApiError("This token belongs to another Page, not to this Page ID.");
   }
-  const missing = NEEDED_PERMISSIONS.filter((name) => !(token.scopes ?? []).includes(name));
-  if (missing.length) throw new MetaApiError(`The Page token lacks a permission: ${missing.join(", ")}.`);
+  const scopes: string[] = token.scopes ?? [];
+  if (!scopes.includes("pages_messaging")) {
+    throw new MetaApiError("The Page token lacks a permission: pages_messaging.");
+  }
   // The name is only for show, and not every token may read it.
   const page = await call("get", "me", c.pageToken, { fields: "name" }).catch(() => undefined);
-  return { pageName: String(page?.name ?? "") };
+  return {
+    pageName: String(page?.name ?? ""),
+    // Tokens from the app dashboard come without this one. Then the Page is
+    // subscribed in the dashboard instead.
+    maySubscribe: scopes.includes("pages_manage_metadata"),
+  };
 };
 
 /** Gives the Meta app our webhook address. Meta calls the address before it answers. */

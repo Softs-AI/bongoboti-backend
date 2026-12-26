@@ -21,7 +21,7 @@ afterEach(() => mock.restoreAll());
 
 test("a Page token without pages_read_engagement still connects", async () => {
   const calls = metaSays({ is_valid: true, profile_id: "777", scopes });
-  assert.deepEqual(await testConnection(access), { pageName: "" });
+  assert.deepEqual(await testConnection(access), { pageName: "", maySubscribe: true });
   assert.equal(calls[0].headers.Authorization, "Bearer 42|app-secret");
   assert.deepEqual(calls[0].params, { input_token: "page-token" });
 });
@@ -33,8 +33,13 @@ test("a token of another Page, an expired one and one without permissions are re
   metaSays({ is_valid: false, error: { message: "Session has expired" }, scopes });
   await assert.rejects(testConnection(access), /Session has expired/);
   mock.restoreAll();
-  metaSays({ is_valid: true, profile_id: "777", scopes: ["pages_messaging"] });
-  await assert.rejects(testConnection(access), /pages_manage_metadata/);
+  metaSays({ is_valid: true, profile_id: "777", scopes: ["pages_manage_metadata"] });
+  await assert.rejects(testConnection(access), /pages_messaging/);
+});
+
+test("a dashboard token connects, and leaves the subscription to the dashboard", async () => {
+  metaSays({ is_valid: true, profile_id: "777", scopes: ["pages_messaging", "pages_show_list"] });
+  assert.equal((await testConnection(access)).maySubscribe, false);
 });
 
 test("the webhook is given to the app with the app's credentials", async () => {

@@ -164,18 +164,24 @@ export const markConversationRead: RequestHandler = async (req, res) => {
 const sendSettings = async (res: any, notice?: string) =>
   res.json({ success: true, ...(await connectionStatus()), ...(notice ? { notice } : {}) });
 
-const deliverMessagesHere = async (c: MessengerConnection) => {
+const SUBSCRIBE_IN_META =
+  "One step is left in Meta if it is not done yet: Messenger API settings, Add Subscriptions, tick messages, messaging_postbacks and message_echoes.";
+
+/** Has Meta send this Page's messages here. Returns what is left to do by hand, if anything. */
+const deliverMessagesHere = async (c: MessengerConnection, maySubscribe: boolean) => {
   await registerWebhook(c.appId, c.appSecret, await loadVerifyToken());
+  if (!maySubscribe) return SUBSCRIBE_IN_META;
   await subscribePage(c);
+  return undefined;
 };
 
-/** What went wrong, or undefined. The connection stays saved either way. */
-const subscribe = async () => {
+/** What went wrong or is left to do, or undefined. The connection stays saved either way. */
+const subscribe = async (maySubscribe: boolean) => {
   const connection = await loadConnection();
   if (!connection) return "Saved. The Page is connected once the App ID, Page ID, token and app secret are all here.";
   try {
-    await deliverMessagesHere(connection);
-    return undefined;
+    const left = await deliverMessagesHere(connection, maySubscribe);
+    return left && `Saved, and the webhook is set. ${left}`;
   } catch (error: any) {
     return `Saved, but Meta did not turn on message delivery yet: ${error?.message}. Check the app secret, then press Test connection.`;
   }
@@ -198,6 +204,7 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
     const appId = given("appId") || status.appId;
     const pageId = given("pageId") || status.pageId;
     const patch: Parameters<typeof saveConnection>[0] = {};
+    let maySubscribe = false;
 
     const pageChanged = pageId !== status.pageId;
     const connecting = Boolean(pageToken || appSecret || pageChanged || appId !== status.appId);
@@ -215,7 +222,9 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
       };
       if (!next.pageToken) return fail(res, 400, "Enter the Page access token too.");
       if (!next.appSecret) return fail(res, 400, "Enter the app secret too.");
-      Object.assign(patch, next, await testConnection(next));
+      const checked = await testConnection(next);
+      maySubscribe = checked.maySubscribe;
+      Object.assign(patch, next, { pageName: checked.pageName });
     }
     if (typeof body?.shopFacts === "string") patch.shopFacts = body.shopFacts.trim().slice(0, 5000);
     let notice: string | undefined;
@@ -227,7 +236,7 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
       patch.aiEnabled = body.aiEnabled;
     }
     await saveConnection(patch, req.body.user._id);
-    if (connecting) notice = await subscribe();
+    if (connecting) notice = await subscribe(maySubscribe);
     await AddNewHistory({
       userId: String(req.body.user._id),
       title: "Messenger settings",
@@ -244,9 +253,12 @@ export const testMessengerSettings: RequestHandler = async (_req, res) => {
   try {
     const connection = await loadConnection();
     if (!connection) return fail(res, 400, "Save the App ID, Page ID, token and app secret first.");
-    await testConnection(connection);
-    await deliverMessagesHere(connection);
-    return await sendSettings(res, "The Page is connected and Meta delivers its messages here.");
+    const { maySubscribe } = await testConnection(connection);
+    const left = await deliverMessagesHere(connection, maySubscribe);
+    return await sendSettings(
+      res,
+      left ? `The token and the webhook work. ${left}` : "The Page is connected and Meta delivers its messages here.",
+    );
   } catch (error) {
     return failed(res, "test", error);
   }
