@@ -3,8 +3,9 @@ import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import "../Models/ProductsModel";
 import { emailStaff } from "../messenger/alerts";
-import { DRAFT_PREFIX } from "../messenger/orderDraft";
-import { alertEmails, callTeam, conversationLink, pingInbox } from "../messenger/queue";
+import { DRAFT_PREFIX, settleTotal } from "../messenger/orderDraft";
+import { alertEmails, callTeam, conversationLink, pingInbox, sendAndStoreText } from "../messenger/queue";
+import { historyFor } from "../messenger/store";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
@@ -15,6 +16,8 @@ import { callSettings, loadEngineKey } from "./settings";
 const QUEUE = "confirmation-calls";
 /** The customer often corrects something right after the order is saved. */
 const SETTLE_MS = 90 * 1000;
+/** The customer is not asked about the address more often than this. */
+const ASK_AGAIN_MS = 6 * 60 * 60 * 1000;
 /** The same number is not called for another order within this time: anybody can type any number. */
 const SAME_NUMBER_MS = 12 * 60 * 60 * 1000;
 
@@ -64,11 +67,37 @@ const tellPanel = async (draft: any, title: string, message: string, severity: "
   pingInbox();
 };
 
+/** Finds the delivery charge from the address and tells the customer, or asks them. Returns why there is no total. */
+const workOutTotal = async (draft: any): Promise<string | null> => {
+  const conversationId = conversationOf(draft);
+  const asked = Number(draft.placeAskedAt ?? 0) > Date.now() - ASK_AGAIN_MS;
+  const settled = await settleTotal(draft);
+  if (!settled.known && asked) return "The customer was asked whether the address is in Dhaka, and has not answered yet.";
+  const last = (await historyFor(conversationId)).filter((m) => m.role === "user").pop()?.content ?? "";
+  const latin = /[a-z]/i.test(last) && !/[\u0980-\u09ff]/.test(last);
+  // Fails when the customer last wrote over 24 hours ago. The call says the total too.
+  const sent = await sendAndStoreText(conversationId, latin ? settled.latin : settled.text, { from: "ai" }).then(
+    () => true,
+    () => false,
+  );
+  if (settled.known) return null;
+  if (!sent) return "The address does not show whether it is in Dhaka, and Messenger did not take a message to ask. Call the customer yourself.";
+  await IncompleteOrders.updateOne({ _id: draft._id }, { $set: { placeAskedAt: new Date() } }, { timestamps: false });
+  return "The address does not show whether it is in Dhaka. The AI has just asked the customer in Messenger.";
+};
+
 /** Calls now. Returns why not, or null. */
 export const callAbout = async (filter: { sessionId: string } | { _id: string }, byStaff: boolean): Promise<string | null> => {
-  const draft: any = await IncompleteOrders.findOne(filter).populate("products.productDetails", "name").lean();
+  const find = () => IncompleteOrders.findOne(filter).populate("products.productDetails", "name price discountPrice").lean();
+  let draft: any = await find();
   if (!draft) return "This order is not here any more.";
   if (!String(draft.sessionId).startsWith(DRAFT_PREFIX)) return "Only Messenger orders are called from here.";
+  if (draft.status === "Pending" && draft.deliveryAddress && !draft.totalAmount) {
+    const unclear = await workOutTotal(draft);
+    if (unclear) return unclear;
+    draft = await find();
+    if (!draft) return "This order is not here any more.";
+  }
   const reason = whyNotCall(draft, byStaff);
   if (reason) return reason;
   if (!byStaff) {

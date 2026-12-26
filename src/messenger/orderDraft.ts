@@ -5,6 +5,7 @@ import Product from "../Models/ProductsModel";
 import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
 import { callForAi } from "../calls/rules";
+import { isInsideDhaka } from "./place";
 import type { ToolOutcome } from "../Utils/catalogueTools";
 
 const MAX_QUANTITY = 20;
@@ -140,14 +141,63 @@ export const orderStateFor = async (conversationId: string): Promise<string> => 
   return "Nothing is saved yet.";
 };
 
+interface Settled {
+  /** What to tell the customer, in Bangla and in Latin letters. */
+  text: string;
+  latin: string;
+  /** False when the address does not say, so the text is a question. */
+  known: boolean;
+}
+
+/** The charge and the total in words. Exported for tests. */
+export const chargeText = (address: string, subtotal: number, insideDhaka: boolean): Settled => {
+  const charge = chargeFor(insideDhaka);
+  const total = subtotal + charge;
+  const bn = (n: number) => n.toLocaleString("bn-BD");
+  return {
+    known: true,
+    text: `আপনার ঠিকানা (${address}) ঢাকা সিটির ${insideDhaka ? "ভেতরে" : "বাইরে"}, তাই ডেলিভারি চার্জ ${bn(charge)} টাকা। পণ্যের দাম ${bn(subtotal)} টাকা, সব মিলিয়ে মোট ${bn(total)} টাকা।`,
+    latin: `Apnar thikana (${address}) Dhaka city-r ${insideDhaka ? "bhitore" : "baire"}, tai delivery charge ${charge} taka. Product er dam ${subtotal} taka, shob miliye mot ${total} taka.`,
+  };
+};
+
+const ASK_PLACE: Settled = {
+  known: false,
+  text: "আপনার ঠিকানাটা কি ঢাকা সিটির ভেতরে, নাকি বাইরে? এলাকা আর জেলার নামটা লিখে দিন, তাহলে ডেলিভারি চার্জসহ মোট টাকাটা জানিয়ে দিচ্ছি।",
+  latin: "Apnar thikana ta ki Dhaka city-r bhitore, naki baire? Elaka ar jela-r naam ta likhe din, tahole delivery charge shoho mot taka ta janiye dicchi.",
+};
+
+/**
+ * Works out the total of a saved draft that has an address but no total.
+ * `draft` needs its products filled in with their prices.
+ */
+export const settleTotal = async (draft: any): Promise<Settled> => {
+  const insideDhaka = await isInsideDhaka(draft.deliveryAddress);
+  if (insideDhaka === null) return ASK_PLACE;
+  const subtotal = draft.products.reduce(
+    (sum: number, p: any) => sum + (p.productDetails?.discountPrice || p.productDetails?.price || 0) * p.quantity,
+    0,
+  );
+  const note = `Order draft from Messenger. ${totals(subtotal, insideDhaka)}`;
+  await IncompleteOrders.updateOne(
+    // Not if the customer changed the address meanwhile.
+    { _id: draft._id, deliveryAddress: draft.deliveryAddress },
+    { $set: { totalAmount: subtotal + chargeFor(insideDhaka) }, $push: { notes: { name: AI_NAME, message: note, time: new Date() } } },
+    { timestamps: false },
+  );
+  return chargeText(draft.deliveryAddress, subtotal, insideDhaka);
+};
+
 /** Saves or updates the conversation's one draft. An admin turns it into an order. */
 export const saveDraft = async (
   conversationId: string,
   input: any,
 ): Promise<ToolOutcome & { created?: boolean; draft?: Draft }> => {
-  const place = input?.inside_dhaka;
   const checked = checkDraft(input, await productsFor(input?.items));
   if (!checked.ok) return { content: checked.problem, isError: true };
+  // The model often leaves this out, and without it there is no total.
+  const address = checked.draft.deliveryAddress;
+  const place = typeof input?.inside_dhaka === "boolean" ? input.inside_dhaka : address ? await isInsideDhaka(address) : null;
 
   const sessionId = draftSessionId(conversationId);
   const [existing, conversation] = await Promise.all([
@@ -176,8 +226,8 @@ export const saveDraft = async (
     content: `Saved, not confirmed. ${sums} ${
       fields.deliveryAddress
         ? total
-          ? "Repeat the products, name, mobile number, address and total, and say they will get a call to confirm."
-          : "Save again with inside_dhaka: true or false for this address. If you cannot tell, ask the customer."
+          ? "Repeat the products, name, mobile number, address, delivery charge (and that it is for inside or outside Dhaka) and total, and say they will get a call to confirm."
+          : "The address does not show whether it is in Dhaka city: ask the customer for the area and district, then save again."
         : "The delivery address is still missing: ask for it, then save again."
     }`,
     created: !existing,

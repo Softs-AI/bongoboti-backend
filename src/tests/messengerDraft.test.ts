@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkDraft, mergeNotes, quoteItems } from "../messenger/orderDraft";
+import { chargeText, checkDraft, mergeNotes, quoteItems } from "../messenger/orderDraft";
+import { readPlace } from "../messenger/place";
 
 const products = new Map([
   ["A", { _id: "oa", name: "Red one", price: 1500, discountPrice: 1300, isAvailable: true }],
@@ -62,4 +63,17 @@ test("the AI's note is replaced and staff notes stay", () => {
   const staff = { name: "Admin", message: "called", time: new Date(1) };
   const old = { name: "Messenger AI", message: "old", time: new Date(0) };
   assert.deepEqual(mergeNotes([old, staff], "new", new Date(2)), [staff, { name: "Messenger AI", message: "new", time: new Date(2) }]);
+});
+
+test("an address counts as Dhaka only on a clear answer", () => {
+  assert.equal(readPlace(" Inside.\n"), true);
+  assert.equal(readPlace("outside"), false);
+  for (const answer of ["unclear", "", undefined, "not inside", "inside or outside"]) assert.equal(readPlace(answer), null);
+});
+
+test("the customer is told the charge for their address and the total", () => {
+  const far = chargeText("Nakla, Sherpur", 2600, false);
+  assert.match(far.latin, /Nakla, Sherpur.*baire.*150 taka.*2750 taka/);
+  assert.match(far.text, /বাইরে.*১৫০ টাকা.*২,৭৫০ টাকা/);
+  assert.match(chargeText("Mirpur", 2600, true).latin, /bhitore.*80 taka.*2680 taka/);
 });

@@ -41,6 +41,8 @@ const incompleteOrderSchema = new mongoose.Schema(
     notes: [notesSchema],
     /** With delivery. Only on Messenger drafts, once it is known where they go. */
     totalAmount: { type: Number, required: false },
+    /** When the customer was asked whether the address is in Dhaka. */
+    placeAskedAt: { type: Date, required: false },
     /** The automatic call that asks the customer to confirm; see src/calls. */
     confirmationCall: {
       ref: { type: String },
