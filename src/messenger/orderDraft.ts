@@ -66,7 +66,6 @@ export const checkDraft = (input: any, products: Map<string, DraftProduct>): Che
   const deliveryAddress = clean(input?.address, 500);
   if (!name) return no("The customer's name is missing.");
   if (!phoneNumber) return no("The mobile number is not a valid 11-digit Bangladeshi number.");
-  if (!deliveryAddress) return no("The delivery address is missing.");
   const priced = priceItems(input?.items, products);
   if (!priced.ok) return priced;
   return {
@@ -83,12 +82,17 @@ export const checkDraft = (input: any, products: Map<string, DraftProduct>): Che
 };
 
 const DELIVERY = `Delivery charge: ${DELIVERY_CHARGES.insideDhaka} BDT inside Dhaka, ${DELIVERY_CHARGES.outsideDhaka} BDT outside Dhaka.`;
-const totals = (subtotal: number) => `Products: ${subtotal} BDT, before delivery. ${DELIVERY}`;
+/** With the total once it is known where the order goes. */
+const totals = (subtotal: number, insideDhaka?: unknown) => {
+  if (typeof insideDhaka !== "boolean") return `Products: ${subtotal} BDT, before delivery. ${DELIVERY}`;
+  const charge = insideDhaka ? DELIVERY_CHARGES.insideDhaka : DELIVERY_CHARGES.outsideDhaka;
+  return `Products ${subtotal} BDT + delivery ${charge} BDT (${insideDhaka ? "inside" : "outside"} Dhaka) = total ${subtotal + charge} BDT.`;
+};
 
-export const quoteItems = (items: unknown, products: Map<string, DraftProduct>): ToolOutcome => {
+export const quoteItems = (items: unknown, products: Map<string, DraftProduct>, insideDhaka?: unknown): ToolOutcome => {
   if (Array.isArray(items) && !items.length) return { content: DELIVERY };
   const priced = priceItems(items, products);
-  return priced.ok ? { content: totals(priced.subtotal) } : { content: priced.problem, isError: true };
+  return priced.ok ? { content: totals(priced.subtotal, insideDhaka) } : { content: priced.problem, isError: true };
 };
 
 const productsFor = async (items: unknown): Promise<Map<string, DraftProduct>> => {
@@ -98,7 +102,8 @@ const productsFor = async (items: unknown): Promise<Map<string, DraftProduct>> =
 };
 
 /** Our own total, so the customer agrees to a price that the model did not work out. */
-export const quoteOrder = async (items: unknown) => quoteItems(items, await productsFor(items));
+export const quoteOrder = async (items: unknown, insideDhaka?: unknown) =>
+  quoteItems(items, await productsFor(items), insideDhaka);
 
 const AI_NAME = "Messenger AI";
 
@@ -113,6 +118,24 @@ export const draftBecameOrder = async (sessionId: unknown) => {
   if (typeof sessionId !== "string" || !sessionId.startsWith(DRAFT_PREFIX)) return;
   const _id = sessionId.slice(DRAFT_PREFIX.length);
   if (isValidObjectId(_id)) await MessengerConversation.updateOne({ _id }, { $set: { orderedAt: new Date() } });
+};
+
+/** What the AI may tell the customer about their order. */
+export const orderStateFor = async (conversationId: string): Promise<string> => {
+  const [draft, conversation]: [any, any] = await Promise.all([
+    IncompleteOrders.findOne({ sessionId: draftSessionId(conversationId) })
+      .populate("products.productDetails", "id name price discountPrice")
+      .lean(),
+    MessengerConversation.findById(conversationId).select("orderedAt").lean(),
+  ]);
+  if (draft) {
+    const items = draft.products
+      .filter((p: any) => p.productDetails)
+      .map((p: any) => `${p.quantity} x ${p.productDetails.name} (id ${p.productDetails.id})`);
+    return `Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`;
+  }
+  if (conversation?.orderedAt) return "Our team has turned this customer's request into an order. For anything about it, call request_human.";
+  return "Nothing is saved yet.";
 };
 
 /** Saves or updates the conversation's one draft. An admin turns it into an order. */
@@ -133,17 +156,23 @@ export const saveDraft = async (
   }
 
   const { note, ...fields } = checked.draft;
+  const sums = totals(checked.subtotal, input?.inside_dhaka);
+  const adminNote = ["Order draft from Messenger.", sums, note].filter(Boolean).join(" ");
   await IncompleteOrders.updateOne(
     { sessionId },
     {
-      $set: { ...fields, notes: mergeNotes(existing?.notes ?? [], note || "Order draft from Messenger", new Date()) },
+      $set: { ...fields, notes: mergeNotes(existing?.notes ?? [], adminNote, new Date()) },
       // The Incomplete orders page and its count look for this status.
       $setOnInsert: { status: "Pending" },
     },
     { upsert: true },
   );
   return {
-    content: `Draft saved, not confirmed. ${totals(checked.subtotal)} Tell the customer that our team will confirm the order.`,
+    content: `Saved, not confirmed. ${sums} ${
+      fields.deliveryAddress
+        ? "Repeat the products, name, mobile number, address and total, and say our team will call to confirm."
+        : "The delivery address is still missing: ask for it, then save again."
+    }`,
     created: !existing,
     draft: checked.draft,
   };

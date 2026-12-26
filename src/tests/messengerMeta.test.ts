@@ -46,7 +46,8 @@ test("the carousel keeps Meta's limits", () => {
   assert.equal(elements[0].title.length, 80);
   assert.equal(elements[0].subtitle, "৳1,300");
   assert.equal(elements[0].image_url, "https://img.test/img/p.jpg");
-  assert.match(elements[0].buttons[0].url, /^https:\/\/shop\.test\/.+p-0$/);
+  assert.match(elements[0].buttons[0].url!, /^https:\/\/shop\.test\/.+p-0$/);
+  assert.match(elements[0].buttons[1].payload!, /^order:P0 n+$/);
 });
 
 test("a card without a full https picture address is sent without a picture", () => {

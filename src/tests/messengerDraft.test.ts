@@ -24,12 +24,23 @@ test("Bangla digits are accepted and the total comes from our prices", () => {
 test("missing or wrong details are refused", () => {
   assert.match(problem({ phone: "0171234" }), /mobile/i);
   assert.match(problem({ name: " " }), /name/i);
-  assert.match(problem({ address: "" }), /address/i);
   assert.match(problem({ items: [] }), /product/i);
   assert.match(problem({ items: [{ product_id: "Z", quantity: 1 }] }), /Z/);
   assert.match(problem({ items: [{ product_id: "B", quantity: 1 }] }), /Gone one/);
   for (const quantity of [0, 21, 1.5, "2"]) assert.match(problem({ items: [{ product_id: "A", quantity }] }), /quantity/i);
   assert.equal(checkDraft(null, products).ok, false);
+});
+
+test("an order without an address is kept, so the customer is not lost", () => {
+  const result = checkDraft({ ...good, address: undefined }, products);
+  assert.ok(result.ok);
+  assert.equal(result.draft.deliveryAddress, "");
+});
+
+test("the total includes delivery once the place is known", () => {
+  const items = [{ product_id: "A", quantity: 2 }];
+  assert.match(quoteItems(items, products, true).content, /total 2680 BDT/);
+  assert.match(quoteItems(items, products, false).content, /total 2750 BDT/);
 });
 
 test("the same product twice becomes one line", () => {

@@ -11,6 +11,7 @@ export interface MessengerMessageDocument extends Document {
   /** Product cards, with the prices shown at the time. */
   products: { id: string; slug: string; name: string; price: number; discountPrice: number; mainImageUrl: string }[];
   adminName: string;
+  replyToMid?: string;
   sentAt: Date;
 }
 
@@ -37,6 +38,7 @@ const MessengerMessageSchema = new Schema<MessengerMessageDocument>(
       default: [],
     },
     adminName: { type: String, default: "" },
+    replyToMid: { type: String },
     sentAt: { type: Date, required: true },
   },
   { timestamps: true },

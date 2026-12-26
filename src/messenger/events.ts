@@ -1,4 +1,4 @@
-import { OWN_METADATA } from "./metaApi";
+import { ORDER_PAYLOAD, OWN_METADATA } from "./metaApi";
 
 export interface Attachment {
   type: string;
@@ -13,6 +13,8 @@ export interface IncomingEvent {
   mid: string;
   text: string;
   attachments: Attachment[];
+  /** The message this one answers, when the customer used Reply. */
+  replyToMid?: string;
   sentAt: Date;
 }
 
@@ -28,8 +30,15 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** Meta repeats a link the customer shared as a "fallback" attachment. */
 const sharedLink = (a: any) => (a?.type === "fallback" ? text(a.url) || text(a.payload?.url) || text(a.title) : "");
 
+/** "Order this: BB123 Name", from the button under a product card. */
+const readPostback = (postback: any) => {
+  const payload = text(postback?.payload);
+  const title = text(postback?.title);
+  return payload.startsWith(ORDER_PAYLOAD) ? `${title}: ${payload.slice(ORDER_PAYLOAD.length)}` : title;
+};
+
 const readText = (event: any) => {
-  const written = text(event?.message?.text) || text(event?.postback?.title);
+  const written = text(event?.message?.text) || readPostback(event?.postback);
   const links = list(event?.message?.attachments).map(sharedLink).filter((link) => link && !written.includes(link));
   return [written, ...links].filter(Boolean).join("\n");
 };
@@ -57,6 +66,7 @@ const readOne = (event: any): IncomingEvent | null => {
     mid,
     text: readText(event),
     attachments: readAttachments(message),
+    ...(text(message?.reply_to?.mid) ? { replyToMid: text(message.reply_to.mid) } : {}),
     sentAt: new Date(at),
   };
 };

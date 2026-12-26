@@ -9,6 +9,7 @@ const MAX_CARDS = 10;
 const MAX_CARD_TEXT = 80;
 /** Comes back in Meta's echo, so our own messages are told apart from staff's. */
 export const OWN_METADATA = "bongoboti";
+export const ORDER_PAYLOAD = "order:";
 const WEBHOOK_URL = `${(process.env.PUBLIC_API_URL || "https://api.bongoboti.com").replace(/\/+$/, "")}/v1/messenger/webhook`;
 const WEBHOOK_FIELDS = "messages,messaging_postbacks,message_echoes";
 
@@ -88,7 +89,11 @@ export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl
           title: fit(card.name),
           subtitle: fit(`৳${Math.round(card.discountPrice || card.price || 0).toLocaleString("en-US")}`),
           ...(image.startsWith("https://") ? { image_url: image } : {}),
-          buttons: [{ type: "web_url", url, title: "View product" }],
+          buttons: [
+            { type: "web_url" as const, url, title: "View product" },
+            // Says which card the customer means; "this one" does not.
+            { type: "postback" as const, title: "Order this", payload: `${ORDER_PAYLOAD}${card.id} ${card.name}`.slice(0, 900) },
+          ],
         };
       }),
     },

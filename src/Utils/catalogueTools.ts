@@ -93,6 +93,30 @@ export const searchProducts = async (input: unknown, known: Map<string, Card>): 
   };
 };
 
+/** Newest products in stock: for "what do you have?", and when a search finds nothing. */
+export const browseProducts = async (known: Map<string, Card>): Promise<ToolOutcome> => {
+  const results = await Product.find({ isAvailable: true })
+    .sort({ createdAt: -1 })
+    .limit(MAX_SEARCH_RESULTS)
+    .select(CARD_FIELDS)
+    .lean();
+  results.forEach((p: any) => known.set(p.id, toCard(p)));
+  if (!results.length) return { content: "Nothing is in stock right now." };
+  return {
+    content: `In stock now, newest first: ${JSON.stringify(
+      results.map((p: any) => ({ id: p.id, slug: p.slug, name: p.name, price_bdt: p.discountPrice || p.price })),
+    )}`,
+  };
+};
+
+export const searchOrBrowse = async (input: unknown, known: Map<string, Card>): Promise<ToolOutcome> => {
+  if (typeof input !== "string" || !input.trim()) return browseProducts(known);
+  const before = known.size;
+  const found = await searchProducts(input, known);
+  if (known.size > before || found.content.startsWith("{")) return found;
+  return { content: `Nothing matched "${input.trim().slice(0, 100)}". ${(await browseProducts(known)).content}` };
+};
+
 export const getProductDetails = async (input: unknown, known: Map<string, Card>): Promise<ToolOutcome> => {
   const slug = typeof input === "string" ? input.trim() : "";
   if (!slug) return { content: "slug must be a non-empty string", isError: true };

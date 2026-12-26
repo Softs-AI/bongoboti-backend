@@ -23,6 +23,13 @@ test("a button press becomes its title", () => {
   assert.deepEqual([event.kind, event.mid, event.text], ["customer", "b1", "Get started"]);
 });
 
+test("the order button names the product, and a reply says what it answers", () => {
+  const [order] = readEvents(page(from({ postback: { mid: "b2", title: "Order this", payload: "order:BB7 Green one" } })));
+  assert.equal(order.text, "Order this: BB7 Green one");
+  const [reply] = readEvents(page(from({ message: { mid: "m9", text: "eita", reply_to: { mid: "m3" } } })));
+  assert.equal(reply.replyToMid, "m3");
+});
+
 test("every entry is read, oldest first", () => {
   const body = { object: "page", entry: [
     { messaging: [from({ message: { mid: "late", text: "2" } }, 2000)] },

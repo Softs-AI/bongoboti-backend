@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runAgent } from "../messenger/agent";
-import { answerConversation, HANDOVER_TEXT, ReplyDeps } from "../messenger/replyJob";
+import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
 
 const job = { conversationId: "c", messageId: "m1" };
 
@@ -57,18 +57,19 @@ test("a reply is dropped when a message arrives or staff take over meanwhile", a
 });
 
 test("photos, limits, failures and empty replies go to a person", async () => {
-  for (const patch of [
+  const cases: { patch: Partial<ReplyDeps>; text?: string }[] = [
     // The question often comes right after the photo.
-    { unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "image", url: "u" }] }, { id: "m1", text: "price?", attachments: [] }] },
-    { aiRepliesLastHour: async () => 30 },
-    { think: async () => { throw new Error("down"); } },
-    { think: async () => ({ text: " ", cards: [] }) },
-    { think: async () => ({ text: "", cards: [], handover: "wants a person" }) },
-  ]) {
+    { text: HANDOVER_TEXT, patch: { unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "image", url: "u" }] }, { id: "m1", text: "দাম কত?", attachments: [] }] } },
+    { patch: { aiRepliesLastHour: async () => 30 } },
+    { patch: { think: async () => { throw new Error("down"); } } },
+    { patch: { think: async () => ({ text: " ", cards: [] }) } },
+    { patch: { think: async () => ({ text: "", cards: [], handover: "wants a person" }) } },
+  ];
+  for (const { patch, text } of cases) {
     const { deps, log } = setup(patch);
     assert.equal(await answerConversation(job, deps), "handover");
     assert.equal(log.handovers.length, 1);
-    assert.deepEqual(log.texts, [HANDOVER_TEXT]);
+    assert.deepEqual(log.texts, [text ?? HANDOVER_TEXT_LATIN]);
   }
 });
 
@@ -93,8 +94,9 @@ const tools = {
   show: () => ({ content: "shown", shown: [{ id: "A" } as any] }),
   quote: async () => ({ content: "100 BDT" }),
   saveDraft: async () => ({ content: "saved" }),
+  tellTeam: async () => undefined,
 };
-const base = { model: "m", shopFacts: "Delivery in 3 days", history: [{ role: "user" as const, content: "hi" }], tools };
+const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", history: [{ role: "user" as const, content: "hi" }], tools };
 
 test("the agent uses tools, returns cards and sends Gemini's signature back", async () => {
   const { client, seen } = clientOf(
@@ -105,7 +107,7 @@ test("the agent uses tools, returns cards and sends Gemini's signature back", as
   const result = await runAgent({ ...base, client });
   assert.equal(result.text, "Here you go");
   assert.equal(result.cards.length, 1);
-  assert.match(seen[0].messages[0].content, /Delivery in 3 days/);
+  for (const known of [/Delivery in 3 days/, /Fabric: Silk/, /order now: Nothing is saved yet/]) assert.match(seen[0].messages[0].content, known);
   const sent = seen[1].messages;
   assert.equal(sent[sent.length - 2].tool_calls[0].extra_content.google.thought_signature, "sig");
   assert.equal(sent[sent.length - 1].content, "found red");
@@ -114,6 +116,22 @@ test("the agent uses tools, returns cards and sends Gemini's signature back", as
 test("asking for a person ends the run with the reason", async () => {
   const { client } = clientOf({ content: null, tool_calls: [callOf("request_human", { reason: "refund" })] });
   assert.equal((await runAgent({ ...base, client })).handover, "refund");
+});
+
+test("a question for the team does not stop the AI", async () => {
+  const asked: string[] = [];
+  const { client } = clientOf(
+    { content: null, tool_calls: [callOf("tell_team", { question: "Is there a showroom?" })] },
+    { content: "Our team will tell you" },
+  );
+  const result = await runAgent({ ...base, client, tools: { ...tools, tellTeam: async (q) => { asked.push(q); } } });
+  assert.deepEqual([asked, result.text, result.handover], [["Is there a showroom?"], "Our team will tell you", undefined]);
+});
+
+test("the handover is written in the customer's letters", async () => {
+  const { deps, log } = setup({ unanswered: async () => [{ id: "m1", text: "manush din", attachments: [] }], think: async () => ({ text: "", cards: [], handover: "x" }) });
+  await answerConversation(job, deps);
+  assert.deepEqual(log.texts, [HANDOVER_TEXT_LATIN]);
 });
 
 test("a model that never stops calling tools ends in a handover", async () => {

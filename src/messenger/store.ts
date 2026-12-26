@@ -3,7 +3,7 @@ import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
 import { Attachment, IncomingEvent, REPLY_WINDOW_MS } from "./events";
 
-const HISTORY = 20;
+const HISTORY = 30;
 const PREVIEW_CHARS = 200;
 const isDuplicate = (error: any) => error?.code === 11000;
 
@@ -30,8 +30,8 @@ export const storeEvent = async (event: IncomingEvent) => {
   const conversation = await findOrCreateConversation(event.pageId, event.psid);
   const conversationId = String(conversation._id);
   try {
-    const { mid, text, attachments, sentAt, kind: from } = event;
-    const message = await MessengerMessage.create({ conversationId, mid, from, text, attachments, sentAt });
+    const { mid, text, attachments, sentAt, replyToMid, kind: from } = event;
+    const message = await MessengerMessage.create({ conversationId, mid, from, text, attachments, replyToMid, sentAt });
     await MessengerConversation.updateOne(
       { _id: conversationId },
       {
@@ -100,18 +100,27 @@ export const aiRepliesLastHour = (conversationId: string) =>
   });
 
 /** The last messages as the model reads them. Shown products keep their ids, so "this one" can be followed. */
+const cardNote = (products: { id: string; slug: string; name: string }[]) =>
+  products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug})`).join("; ");
+
 export const historyFor = async (conversationId: string) => {
   const messages = await MessengerMessage.find({ conversationId }).sort({ sentAt: -1, _id: -1 }).limit(HISTORY).lean();
+  const mids = messages.map((m) => m.replyToMid).filter((mid): mid is string => Boolean(mid));
+  const answered = mids.length ? await MessengerMessage.find({ conversationId, mid: { $in: mids } }).lean() : [];
+  const replyNote = (mid?: string) => {
+    const to = mid && answered.find((m) => m.mid === mid);
+    if (!to) return "";
+    return `[in reply to: ${to.products.length ? `cards ${cardNote(to.products)}` : to.text.slice(0, 200)}]`;
+  };
   return messages
     .reverse()
     .map((m) => ({
       role: m.from === "customer" ? ("user" as const) : ("assistant" as const),
       content: [
+        replyNote(m.replyToMid),
         m.text.slice(0, 1000),
         ...m.attachments.map((a) => `[${a.type}]`),
-        ...(m.products.length
-          ? [`[cards shown: ${m.products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug})`).join("; ")}]`]
-          : []),
+        ...(m.products.length ? [`[cards shown: ${cardNote(m.products)}]`] : []),
       ]
         .filter(Boolean)
         .join("\n"),

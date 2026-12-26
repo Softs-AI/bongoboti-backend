@@ -4,12 +4,13 @@ import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import { getGeminiClient } from "../assistant/geminiClient";
 import { loadGeminiModel } from "../assistant/geminiKey";
 import { createAdminNotification } from "../Utils/AdminNotifications";
-import { Card, getProductDetails, pickShown, searchProducts } from "../Utils/catalogueTools";
+import { Card, getProductDetails, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
+import { getAttributes } from "../Utils/attributeStore";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { runAgent } from "./agent";
 import { sendCards, sendText, sendTyping, splitText } from "./metaApi";
-import { quoteOrder, saveDraft } from "./orderDraft";
+import { orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { loadConnection } from "./settings";
 import { aiRepliesLastHour, historyFor, markAnswered, storeOutgoing, unansweredMessages } from "./store";
@@ -72,6 +73,16 @@ const notify = (conversationId: string, type: "messenger_needs_human" | "messeng
     link: conversationLink(conversationId),
   });
 
+const MAX_VALUES = 25;
+
+/** What the shop sells, in the admin's own attribute names. */
+const catalogueOverview = async () =>
+  (await getAttributes())
+    .filter((a) => a.values.length)
+    .map((a) => `- ${a.name}: ${a.values.slice(0, MAX_VALUES).map((v) => v.name).join(", ")}`)
+    .join("\n")
+    .slice(0, 2500);
+
 const deps: ReplyDeps = {
   async isAiOn(conversationId) {
     const [connection, conversation] = await Promise.all([
@@ -95,11 +106,13 @@ const deps: ReplyDeps = {
     pingInbox();
   },
   async think(conversationId) {
-    const [{ connection }, client, model, history] = await Promise.all([
+    const [{ connection }, client, model, history, orderState, catalogue] = await Promise.all([
       target(conversationId),
       getGeminiClient(),
       loadGeminiModel(),
       historyFor(conversationId),
+      orderStateFor(conversationId),
+      catalogueOverview(),
     ]);
     if (!client) throw new Error("No Gemini key is saved");
     const known = new Map<string, Card>();
@@ -108,11 +121,18 @@ const deps: ReplyDeps = {
       model,
       history,
       shopFacts: connection.shopFacts,
+      orderState,
+      catalogue,
       tools: {
-        search: (query) => searchProducts(query, known),
+        search: (query) => searchOrBrowse(query, known),
         details: (slug) => getProductDetails(slug, known),
         show: (ids) => pickShown(ids, known),
         quote: quoteOrder,
+        async tellTeam(question) {
+          await MessengerConversation.updateOne({ _id: conversationId }, { $set: { needsHuman: true, humanReason: question } });
+          await notify(conversationId, "messenger_needs_human", "A Messenger customer has a question", question);
+          pingInbox();
+        },
         async saveDraft(input) {
           const { created, draft, ...outcome } = await saveDraft(conversationId, input);
           if (created && draft) {

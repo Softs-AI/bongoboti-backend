@@ -4,6 +4,7 @@ import type { Attachment } from "./events";
 
 const MAX_REPLIES_PER_HOUR = 30;
 export const HANDOVER_TEXT = "ধন্যবাদ। আমাদের একজন প্রতিনিধি শিগগিরই আপনাকে উত্তর দেবেন।";
+export const HANDOVER_TEXT_LATIN = "Dhonnobad! Amader ekjon protinidhi khub shiggiri apnake reply diben.";
 
 export interface ReplyJob {
   conversationId: string;
@@ -37,16 +38,19 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
     return messages[messages.length - 1]?.id === messageId ? messages : null;
   };
 
+  let written = "";
   const handOver = async (reason: string) => {
     // The admin first: the customer's message may fail to go out.
     await deps.handover(conversationId, reason);
     await deps.markAnswered(conversationId, messageId);
-    await deps.sendText(conversationId, HANDOVER_TEXT).catch(() => undefined);
+    const latin = /[a-z]/i.test(written) && !/[\u0980-\u09ff]/.test(written);
+    await deps.sendText(conversationId, latin ? HANDOVER_TEXT_LATIN : HANDOVER_TEXT).catch(() => undefined);
     return "handover" as const;
   };
 
   const messages = await waiting();
   if (!messages) return "skipped";
+  written = messages.map((m) => m.text).join(" ");
   const file = messages.flatMap((m) => m.attachments).find((a) => a.type !== "sticker");
   if (file) return handOver(`The customer sent an attachment (${file.type})`);
   if (messages.every((m) => !m.text.trim())) {
