@@ -13,7 +13,9 @@ import { canReply } from "../messenger/events";
 import { mimeTypeOf } from "../messenger/files";
 import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
+import { readPeriod } from "../messenger/performance";
 import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
+import { messengerReport } from "../messenger/report";
 import { connectionStatus, loadConnection, loadVerifyToken, MessengerConnection, saveConnection } from "../messenger/settings";
 import { pauseEnd } from "../messenger/store";
 import { s3Config } from "../Utils/AWSOptions";
@@ -32,6 +34,8 @@ const SENDABLE = {
 } as const;
 /** The roles that can open Orders in the admin menu. */
 const INBOX_ROLES = ["super-admin", "admin", "manager", "biller"];
+/** The report compares staff by name. */
+const REPORT_ROLES = ["super-admin", "admin"];
 
 const fail = (res: any, status: number, message: string) => res.status(status).json({ success: false, message });
 
@@ -44,6 +48,9 @@ const failed = (res: any, what: string, error: any) => {
 /** `AdminVerify` loaded the user from the verified token. */
 export const inboxRolesOnly: RequestHandler = (req, res, next) =>
   INBOX_ROLES.includes(req.body?.user?.role) ? next() : fail(res, 403, "Your role cannot open the Messenger inbox.");
+
+export const reportRolesOnly: RequestHandler = (req, res, next) =>
+  REPORT_ROLES.includes(req.body?.user?.role) ? next() : fail(res, 403, "Your role cannot open the Messenger report.");
 
 export const validConversationId: RequestHandler = (req, res, next) =>
   mongoose.isValidObjectId(req.params.id) ? next() : fail(res, 404, "Conversation not found");
@@ -340,5 +347,15 @@ export const getAiResults: RequestHandler = async (_req, res) => {
     return res.json({ success: true, ...(await aiResults(7)) });
   } catch (error) {
     return failed(res, "results", error);
+  }
+};
+
+export const getMessengerReport: RequestHandler = async (req, res) => {
+  try {
+    const period = readPeriod(req.query.from, req.query.to);
+    if (!period) return fail(res, 400, "Choose a period of at most a year.");
+    return res.json({ success: true, ...(await messengerReport(period.from, period.to)) });
+  } catch (error) {
+    return failed(res, "report", error);
   }
 };

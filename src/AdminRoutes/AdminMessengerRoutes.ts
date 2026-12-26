@@ -2,12 +2,14 @@ import express, { Router } from "express";
 import {
   getAiResults,
   getConversation,
+  getMessengerReport,
   getMessengerSettings,
   inboxRolesOnly,
   keepUser,
   listConversations,
   markConversationRead,
   replyToConversation,
+  reportRolesOnly,
   saveMessengerSettings,
   sendFileToConversation,
   testAlertEmail,
@@ -24,6 +26,7 @@ const staff = [TokenVerify, AdminVerify, inboxRolesOnly];
 const one = [...staff, validConversationId];
 
 router.get("/results", staff, getAiResults);
+router.get("/report", TokenVerify, AdminVerify, reportRolesOnly, getMessengerReport);
 router.get("/conversations", staff, listConversations);
 router.get("/conversations/:id/messages", one, getConversation);
 router.post("/conversations/:id/reply", one, replyToConversation);
