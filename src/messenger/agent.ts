@@ -10,6 +10,8 @@ export interface AgentTools {
   quote(items: unknown, insideDhaka: unknown): Promise<ToolOutcome>;
   /** Asks staff something, while the AI goes on. */
   tellTeam(question: string): Promise<void>;
+  /** The customer says yes to a saved order whose call they missed. */
+  confirm(): Promise<ToolOutcome>;
   saveDraft(input: unknown): Promise<ToolOutcome>;
 }
 
@@ -67,7 +69,7 @@ Orders. When the customer wants to buy ("order koren", "nibo", "Order this: ..."
 4. If anything changes or was missing, call save_order_draft again with everything. It updates the same order.
 - Never say an order was taken or saved unless save_order_draft said so in this turn, or the line below says so.
 - Never work out a total yourself: save_order_draft and quote_order return it. inside_dhaka is true only for an address in Dhaka city.
-- A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way.
+- A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way, unless confirm_order or the line below says so.
 - This customer's order now: ${orderState} Answer questions such as "did you take my order" or "what is my order number" from this line, honestly and yourself.
 
 People:
@@ -122,6 +124,7 @@ const TOOLS = [
     inside_dhaka: INSIDE_DHAKA,
     note: { type: "string", description: "Anything else our team should know, such as a wish or a delivery date." },
   }, ["name", "phone", "items"]),
+  tool("confirm_order", "Record that the customer confirms their saved order here in the chat. Only when the line about their order says that they may.", {}, []),
   tool("tell_team", "Pass a question to our team. You go on answering.", {
     question: { type: "string", description: "One short English sentence for the team." },
   }, ["question"]),
@@ -158,6 +161,7 @@ export const runAgent = async (args: {
         await tools.tellTeam(String(input.question || "The customer has a question").slice(0, 300));
         return { content: "Passed on. Say that our team will let them know, and go on helping." };
       }
+      if (name === "confirm_order") return await tools.confirm();
       if (name === "save_order_draft") return await tools.saveDraft(input);
       return { content: `Unknown tool: ${name}`, isError: true };
     } catch (error: any) {

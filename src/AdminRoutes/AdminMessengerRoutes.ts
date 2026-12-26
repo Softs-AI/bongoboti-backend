@@ -1,5 +1,6 @@
 import express, { Router } from "express";
 import {
+  getAiResults,
   getConversation,
   getMessengerSettings,
   inboxRolesOnly,
@@ -22,6 +23,7 @@ const router = Router();
 const staff = [TokenVerify, AdminVerify, inboxRolesOnly];
 const one = [...staff, validConversationId];
 
+router.get("/results", staff, getAiResults);
 router.get("/conversations", staff, listConversations);
 router.get("/conversations/:id/messages", one, getConversation);
 router.post("/conversations/:id/reply", one, replyToConversation);

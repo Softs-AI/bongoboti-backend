@@ -291,6 +291,14 @@ const orderSchema = new mongoose.Schema(
       required: false,
       ref: "CouponOrder",
     },
+    /** The automatic call that asks the customer to confirm; see src/calls. */
+    confirmationCall: {
+      ref: { type: String },
+      status: { type: String },
+      reason: { type: String },
+      attempts: { type: Number },
+      at: { type: Date },
+    },
     posOrderId: {
       type: String,
       required: false,
@@ -322,6 +330,7 @@ orderSchema.index({ phoneNumber: 1 });
 orderSchema.index({ orderId: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ createdAt: 1 });
+orderSchema.index({ "confirmationCall.ref": 1 }, { sparse: true });
 
 const Order = mongoose.model("Order", orderSchema);
 

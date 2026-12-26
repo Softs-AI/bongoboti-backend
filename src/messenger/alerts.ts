@@ -7,7 +7,7 @@ export const buildAlert = (title: string, message: string, link: string) => {
   const url = `${ADMIN_URL}${link}`;
   return {
     subject: `${title} — Bongoboti`,
-    text: `${title}\n\n${message}\n\nOpen the chat: ${url}`,
+    text: `${title}\n\n${message}\n\nOpen it: ${url}`,
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#201619;max-width:520px">
 <h2 style="font-size:18px;margin:0 0 8px">${esc(title)}</h2>
 <p style="margin:0 0 20px;white-space:pre-line">${esc(message)}</p>

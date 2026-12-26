@@ -4,13 +4,15 @@ import { loadGeminiKey } from "../assistant/geminiKey";
 import "../Models/ProductsModel";
 import { emailStaff } from "../messenger/alerts";
 import { DRAFT_PREFIX, settleTotal } from "../messenger/orderDraft";
-import { alertEmails, callTeam, conversationLink, pingInbox, sendAndStoreText } from "../messenger/queue";
+import { alertEmails, callTeam, conversationLink, isAiOn, pingInbox, sendAndStoreText } from "../messenger/queue";
 import { historyFor } from "../messenger/store";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { CallEngineError, placeCall } from "./engine";
-import { ACTIVE_STATUSES, fingerprintOf, waitForHours, whyNotCall } from "./rules";
+import { makeOrder } from "./makeOrder";
+import { recordOrderCall } from "./orderCalls";
+import { ACTIVE_STATUSES, fingerprintOf, isMissed, spokenItems, waitForHours, whyNotCall } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
 const QUEUE = "confirmation-calls";
@@ -67,22 +69,41 @@ const tellPanel = async (draft: any, title: string, message: string, severity: "
   pingInbox();
 };
 
-/** Finds the delivery charge from the address and tells the customer, or asks them. Returns why there is no total. */
-const workOutTotal = async (draft: any): Promise<string | null> => {
+/** Writes to the customer as the AI, in the letters they use. False when Messenger refuses, as after 24 hours. */
+const writeTo = async (draft: any, words: { text: string; latin: string }): Promise<boolean> => {
   const conversationId = conversationOf(draft);
-  const asked = Number(draft.placeAskedAt ?? 0) > Date.now() - ASK_AGAIN_MS;
-  const settled = await settleTotal(draft);
-  if (!settled.known && asked) return "The customer was asked whether the address is in Dhaka, and has not answered yet.";
   const last = (await historyFor(conversationId)).filter((m) => m.role === "user").pop()?.content ?? "";
   const latin = /[a-z]/i.test(last) && !/[\u0980-\u09ff]/.test(last);
-  // Fails when the customer last wrote over 24 hours ago. The call says the total too.
-  const sent = await sendAndStoreText(conversationId, latin ? settled.latin : settled.text, { from: "ai" }).then(
+  return sendAndStoreText(conversationId, latin ? words.latin : words.text, { from: "ai" }).then(
     () => true,
     () => false,
   );
+};
+
+const wasAsked = (draft: any) => Number(draft.placeAskedAt ?? 0) > Date.now() - ASK_AGAIN_MS;
+const markAsked = (draft: any) =>
+  IncompleteOrders.updateOne({ _id: draft._id }, { $set: { placeAskedAt: new Date() } }, { timestamps: false });
+
+const askForAddress = async (draft: any): Promise<string> => {
+  if (wasAsked(draft)) return "The customer was asked for the delivery address, and has not answered yet.";
+  const sent = await writeTo(draft, {
+    text: "আপনার অর্ডারটি সেভ করা আছে, শুধু ডেলিভারির ঠিকানা বাকি। বাসা, রোড, এলাকা আর জেলার নামসহ পুরো ঠিকানাটা লিখে দিন, তাহলেই অর্ডারটা এগিয়ে নিচ্ছি।",
+    latin: "Apnar order ta save kora ache, shudhu delivery-r thikana baki. Basha, road, elaka ar jela-r naam shoho puro thikana ta likhe din, tahole-i order ta egiye nicchi.",
+  });
+  if (!sent) return "The delivery address is missing, and Messenger did not take a message to ask. Call the customer yourself.";
+  await markAsked(draft);
+  return "The delivery address is missing. The AI has just asked the customer in Messenger.";
+};
+
+/** Finds the delivery charge from the address and tells the customer, or asks them. Returns why there is no total. */
+const workOutTotal = async (draft: any): Promise<string | null> => {
+  const settled = await settleTotal(draft);
+  if (!settled.known && wasAsked(draft)) return "The customer was asked whether the address is in Dhaka, and has not answered yet.";
+  // If it cannot be sent, the call says the total too.
+  const sent = await writeTo(draft, settled);
   if (settled.known) return null;
   if (!sent) return "The address does not show whether it is in Dhaka, and Messenger did not take a message to ask. Call the customer yourself.";
-  await IncompleteOrders.updateOne({ _id: draft._id }, { $set: { placeAskedAt: new Date() } }, { timestamps: false });
+  await markAsked(draft);
   return "The address does not show whether it is in Dhaka. The AI has just asked the customer in Messenger.";
 };
 
@@ -92,7 +113,8 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   let draft: any = await find();
   if (!draft) return "This order is not here any more.";
   if (!String(draft.sessionId).startsWith(DRAFT_PREFIX)) return "Only Messenger orders are called from here.";
-  if (draft.status === "Pending" && draft.deliveryAddress && !draft.totalAmount) {
+  if (draft.status === "Pending" && !draft.deliveryAddress) return askForAddress(draft);
+  if (draft.status === "Pending" && !draft.totalAmount) {
     const unclear = await workOutTotal(draft);
     if (unclear) return unclear;
     draft = await find();
@@ -129,9 +151,7 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
       order_id: ref,
       business_name: settings.shopName,
       customer_name: draft.name,
-      items: draft.products
-        .filter((p: any) => p.productDetails?.name)
-        .map((p: any) => (p.quantity > 1 ? `${p.quantity.toLocaleString("bn-BD")}টি ${p.productDetails.name}` : p.productDetails.name)),
+      items: spokenItems(draft.products),
       amount_due: draft.totalAmount,
       delivery_note: settings.deliveryNote,
       agent_gender: settings.voice,
@@ -158,6 +178,53 @@ const runJob = async ({ sessionId, updatedAt }: CallJob) => {
   await callAbout({ sessionId }, false);
 };
 
+/** The customer has said yes: makes the order and tells staff, in one email. Returns the order's number, or null. */
+const finishOrder = async (draft: any, how: "by phone" | "in Messenger"): Promise<string | null> => {
+  const made = await makeOrder(draft);
+  const orderId = "orderId" in made ? made.orderId : null;
+  const who = `${draft.name} (${draft.phoneNumber})`;
+  const items = draft.products.map((p: any) => `${p.quantity} x ${p.productDetails?.name ?? "Deleted product"}`).join("\n");
+  const title = `Order confirmed ${how}`;
+  const what = "problem" in made
+    ? `The order was not made: ${made.problem} Make it from Incomplete orders.`
+    : `Order ${made.orderId} is ready to send.`;
+  const to = await alertEmails();
+  if (to.length) {
+    void emailStaff(
+      to,
+      title,
+      `${who} confirmed this order. ${what}\n\n${items}\nTotal with delivery: ${draft.totalAmount} BDT\nAddress: ${draft.deliveryAddress}`,
+      orderId ? `/orders/${orderId}` : conversationLink(conversationOf(draft)),
+    ).catch(() => undefined);
+  }
+  await tellPanel(draft, title, `${who} confirmed. ${what}`, orderId ? "info" : "warning");
+  return orderId;
+};
+
+/** The customer said yes in the chat. Counts only after a call they missed, or the call would mean nothing. */
+export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean }> => {
+  const found: any = await IncompleteOrders.findOne({ sessionId }).lean();
+  if (!found) return { content: "Nothing is saved for this customer.", isError: true };
+  if (!isMissed(found.confirmationCall?.status)) {
+    return { content: "Not needed: the customer confirms in the call. Say that they will get one.", isError: true };
+  }
+  if (found.confirmationCall.fingerprint !== fingerprintOf(found)) {
+    return { content: "The order changed since that call. Say that they will get a new call.", isError: true };
+  }
+  const draft: any = await IncompleteOrders.findOneAndUpdate(
+    { _id: found._id, status: "Pending", "confirmationCall.ref": found.confirmationCall.ref, "confirmationCall.status": found.confirmationCall.status },
+    { $set: { "confirmationCall.status": "CONFIRMED_CHAT", "confirmationCall.reason": "" } },
+    { timestamps: false, new: true },
+  )
+    .populate("products.productDetails", "name discountPrice isAvailable")
+    .lean();
+  if (!draft) return { content: "This order cannot be confirmed here any more. Call tell_team.", isError: true };
+  const orderId = await finishOrder(draft, "in Messenger");
+  return {
+    content: `Confirmed. Thank the customer${orderId ? ` and give them the order number ${orderId}` : " and say that our team is processing the order"}. Do not promise a delivery date.`,
+  };
+};
+
 /** A status from the call engine. Repeats and late ones change nothing. */
 export const recordCall = async (data: any): Promise<void> => {
   const ref = typeof data?.order_id === "string" ? data.order_id : "";
@@ -169,25 +236,22 @@ export const recordCall = async (data: any): Promise<void> => {
     { $set: { "confirmationCall.status": status, "confirmationCall.reason": reason } },
     { timestamps: false, new: true },
   )
-    .populate("products.productDetails", "name")
+    .populate("products.productDetails", "name discountPrice isAvailable")
     .lean();
-  if (!draft) return;
+  if (!draft) return recordOrderCall(ref, status, reason);
   pingInbox();
   if (ACTIVE_STATUSES.includes(status)) return;
 
   const who = `${draft.name} (${draft.phoneNumber})`;
   if (status === "CONFIRMED") {
-    const items = draft.products.map((p: any) => `${p.quantity} x ${p.productDetails?.name ?? "Deleted product"}`).join("\n");
-    const to = await alertEmails();
-    if (to.length) {
-      void emailStaff(
-        to,
-        "Order confirmed by phone",
-        `${who} confirmed this order.\n\n${items}\nTotal with delivery: ${draft.totalAmount} BDT\nAddress: ${draft.deliveryAddress}\n\nProcess the order in the admin panel.`,
-        conversationLink(conversationOf(draft)),
-      ).catch(() => undefined);
+    const orderId = await finishOrder(draft, "by phone");
+    if (orderId) {
+      await writeTo(draft, {
+        text: `ধন্যবাদ! আপনার অর্ডারটি কনফার্ম হয়েছে। অর্ডার নম্বর ${orderId}।`,
+        latin: `Dhonnobad! Apnar order ta confirm hoyeche. Order number ${orderId}.`,
+      });
     }
-    return tellPanel(draft, "Order confirmed by phone", `${who} pressed 1. Process the order.`, "info");
+    return;
   }
   if (status === "HOLD") {
     // Emails too, like every customer who needs a person.
@@ -196,7 +260,15 @@ export const recordCall = async (data: any): Promise<void> => {
   }
   if (status === "CANCELLED") return tellPanel(draft, "Order cancelled by phone", `${who} pressed 2.`, "warning");
   if (status === "FAILED") return tellPanel(draft, "Confirmation call failed", `${who}: ${reason || "no reason given"}`, "warning");
-  return tellPanel(draft, "No answer to the confirmation call", `${who} did not answer or chose nothing.`, "warning");
+  let next = "";
+  if (isMissed(status) && draft.status === "Pending" && (await isAiOn(conversationOf(draft)))) {
+    const sent = await writeTo(draft, {
+      text: `আপনার অর্ডারটি কনফার্ম করতে কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি। ডেলিভারি চার্জসহ মোট ${Number(draft.totalAmount).toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব।`,
+      latin: `Apnar order ta confirm korte call diyechilam, kintu apnake pai nai. Delivery charge shoho mot ${draft.totalAmount} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo.`,
+    });
+    next = sent ? " The AI asked them to confirm in Messenger." : " Messenger took no message either: call them yourself.";
+  }
+  return tellPanel(draft, "No answer to the confirmation call", `${who} did not answer or chose nothing.${next}`, "warning");
 };
 
 export const startCallWorker = () => {

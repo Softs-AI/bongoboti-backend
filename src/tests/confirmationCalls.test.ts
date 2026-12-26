@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { isFromEngine } from "../calls/engine";
-import { callForAi, fingerprintOf, waitForHours, whyNotCall } from "../calls/rules";
+import { orderFromDraft, spokenItems, whyNotCallOrder, callForAi, fingerprintOf, waitForHours, whyNotCall } from "../calls/rules";
 
 const now = Date.parse("2026-12-26T06:00:00Z"); // noon in Dhaka
 const draft = (patch: object = {}) => ({
@@ -62,4 +62,29 @@ test("the AI says confirmed only when the customer did", () => {
   assert.match(callForAi(called({ status: "CONFIRMED" }) as any), /confirmed/);
   for (const status of ["NO_ANSWER", "FAILED", "CANCELLED", "HOLD"]) assert.doesNotMatch(callForAi(called({ status }) as any), /confirmed it/);
   assert.equal(callForAi(undefined), "");
+});
+
+test("a customer who missed the call may confirm in the chat, one whose call failed may not", () => {
+  for (const status of ["NO_ANSWER", "REJECTED", "NO_INPUT", "HUNG_UP"]) assert.match(callForAi(called({ status }) as any), /confirm_order/);
+  for (const status of ["FAILED", "CANCELLED", "HOLD", "CONFIRMED"]) assert.doesNotMatch(callForAi(called({ status }) as any), /confirm_order/);
+  assert.match(callForAi(called({ status: "CONFIRMED_CHAT" }) as any), /confirmed it here/);
+});
+
+test("a placed order is called about only while it is pending with money due", () => {
+  const order = { orderStatus: "Pending", dueAmount: 500, products: [] };
+  assert.equal(whyNotCallOrder(order), null);
+  assert.match(whyNotCallOrder({ ...order, orderStatus: "Shipped" })!, /not pending/);
+  assert.match(whyNotCallOrder({ ...order, dueAmount: 0 })!, /nothing left to pay/);
+  assert.match(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "RINGING", at: new Date() } })!, /on its way/);
+  assert.equal(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "NO_ANSWER", at: new Date() } }), null);
+  assert.deepEqual(spokenItems([{ quantity: 2, productDetails: { name: "A" } }, { quantity: 1, productDetails: null }, { quantity: 1, name: "B" }]), ["২টি A", "B"]);
+});
+
+test("a confirmed draft becomes the order the customer agreed to, or none", () => {
+  const p = (patch: object = {}) => ({ quantity: 2, productDetails: { _id: "a", name: "A", discountPrice: 1300, isAvailable: true, ...patch } });
+  assert.deepEqual(orderFromDraft({ totalAmount: 2750, products: [p()] }), { products: [{ productId: "a", quantity: 2 }], delivery: "outside dhaka" });
+  assert.equal((orderFromDraft({ totalAmount: 2680, products: [p()] }) as any).delivery, "inside dhaka");
+  assert.match((orderFromDraft({ totalAmount: 2750, products: [p({ discountPrice: 1400 })] }) as any).problem, /prices changed/);
+  assert.match((orderFromDraft({ totalAmount: 2750, products: [p({ isAvailable: false })] }) as any).problem, /out of stock/);
+  assert.match((orderFromDraft({ totalAmount: 2750, products: [{ quantity: 1, productDetails: null }] }) as any).problem, /deleted/);
 });

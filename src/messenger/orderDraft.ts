@@ -117,10 +117,10 @@ export const mergeNotes = (notes: any[], message: string, time: Date) => [
 ];
 
 /** Called when an order used up a draft, so a later change does not become a second order. */
-export const draftBecameOrder = async (sessionId: unknown) => {
+export const draftBecameOrder = async (sessionId: unknown, orderNumber: string) => {
   if (typeof sessionId !== "string" || !sessionId.startsWith(DRAFT_PREFIX)) return;
   const _id = sessionId.slice(DRAFT_PREFIX.length);
-  if (isValidObjectId(_id)) await MessengerConversation.updateOne({ _id }, { $set: { orderedAt: new Date() } });
+  if (isValidObjectId(_id)) await MessengerConversation.updateOne({ _id }, { $set: { orderedAt: new Date(), orderNumber } });
 };
 
 /** What the AI may tell the customer about their order. */
@@ -129,7 +129,7 @@ export const orderStateFor = async (conversationId: string): Promise<string> => 
     IncompleteOrders.findOne({ sessionId: draftSessionId(conversationId) })
       .populate("products.productDetails", "id name price discountPrice")
       .lean(),
-    MessengerConversation.findById(conversationId).select("orderedAt").lean(),
+    MessengerConversation.findById(conversationId).select("orderedAt orderNumber").lean(),
   ]);
   if (draft) {
     const items = draft.products
@@ -137,7 +137,10 @@ export const orderStateFor = async (conversationId: string): Promise<string> => 
       .map((p: any) => `${p.quantity} x ${p.productDetails.name} (id ${p.productDetails.id})`);
     return `Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`;
   }
-  if (conversation?.orderedAt) return "Our team has turned this customer's request into an order. For anything about it, call request_human.";
+  if (conversation?.orderedAt) {
+    const number = conversation.orderNumber ? ` with the number ${conversation.orderNumber}, which you may tell the customer` : "";
+    return `This customer's request is now an order${number}. To change or cancel it, or for when it arrives, call request_human.`;
+  }
   return "Nothing is saved yet.";
 };
 

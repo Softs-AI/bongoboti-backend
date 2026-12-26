@@ -1,0 +1,88 @@
+import { loadGeminiKey } from "../assistant/geminiKey";
+import Order from "../Models/OrderModel";
+import { createAdminNotification } from "../Utils/AdminNotifications";
+import { normaliseBdPhone } from "../Utils/phoneNumber";
+import { CallEngineError, placeCall } from "./engine";
+import { ACTIVE_STATUSES, spokenItems, whyNotCallOrder } from "./rules";
+import { callSettings, loadEngineKey } from "./settings";
+
+/** Calls about placed orders. Only staff start them. A yes confirms the order; cancelling it stays with staff. */
+
+const tellPanel = (order: any, title: string, message: string, severity: "info" | "warning") =>
+  createAdminNotification({
+    type: "confirmation_call",
+    severity,
+    title,
+    message: `${order.name} (${order.phoneNumber}), order ${order.orderId}: ${message}`,
+    entityType: "order",
+    entityId: order.orderId,
+    entityLabel: `Order ${order.orderId}`,
+    link: `/orders/${order.orderId}`,
+  });
+
+/** Calls now. Returns why not, or null. */
+export const callAboutPlacedOrder = async (id: string): Promise<string | null> => {
+  const order: any = await Order.findById(id).lean();
+  if (!order) return "This order is not here any more.";
+  const reason = whyNotCallOrder(order);
+  if (reason) return reason;
+  const phone = normaliseBdPhone(order.phoneNumber);
+  if (!phone) return "The phone number is not a Bangladeshi mobile number.";
+  const [settings, engineKey, geminiKey] = await Promise.all([callSettings(), loadEngineKey(), loadGeminiKey()]);
+  if (!settings.connected || !engineKey) return "The call engine is not connected. Connect it in the Messenger settings, under Confirmation calls.";
+  if (!geminiKey) return "Add a Gemini key on the Dalal Chat page first.";
+
+  const before = order.confirmationCall;
+  const attempts = (before?.attempts ?? 0) + 1;
+  const ref = `${order._id}-${attempts}`;
+  // Claims the order, so two clicks cannot both call.
+  const claimed = await Order.findOneAndUpdate(
+    { _id: order._id, "confirmationCall.ref": before?.ref ?? { $exists: false } },
+    { $set: { confirmationCall: { ref, status: "STARTING", attempts, at: new Date() } } },
+    { timestamps: false },
+  );
+  if (!claimed) return "A call to this customer is on its way already.";
+  try {
+    await placeCall(engineKey, {
+      phone,
+      order_id: ref,
+      business_name: settings.shopName,
+      customer_name: order.name,
+      items: spokenItems(order.products),
+      amount_due: order.dueAmount,
+      delivery_note: settings.deliveryNote,
+      agent_gender: settings.voice,
+      gemini_api_key: geminiKey,
+    });
+    return null;
+  } catch (error: any) {
+    const problem = error instanceof CallEngineError ? error.message : "The call could not be placed.";
+    await Order.updateOne(
+      { _id: order._id, "confirmationCall.ref": ref },
+      { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": problem } },
+      { timestamps: false },
+    );
+    return problem;
+  }
+};
+
+/** A status from the call engine about a placed order. Repeats and late ones change nothing. */
+export const recordOrderCall = async (ref: string, status: string, reason: string): Promise<void> => {
+  const order: any = await Order.findOneAndUpdate(
+    { "confirmationCall.ref": ref, "confirmationCall.status": { $in: ACTIVE_STATUSES } },
+    { $set: { "confirmationCall.status": status, "confirmationCall.reason": reason } },
+    { timestamps: false, new: true },
+  ).lean();
+  if (!order || ACTIVE_STATUSES.includes(status)) return;
+  if (status === "CONFIRMED") {
+    await Order.updateOne(
+      { _id: order._id, orderStatus: "Pending" },
+      { $set: { orderStatus: "Confirmed" }, $push: { trackingHistory: { time: new Date(), message: "Order Confirmed" } } },
+    );
+    await tellPanel(order, "Order confirmed by phone", "the customer pressed 1.", "info");
+  }
+  else if (status === "CANCELLED") await tellPanel(order, "Order cancelled by phone", "the customer pressed 2.", "warning");
+  else if (status === "HOLD") await tellPanel(order, "A customer asked for a person in the call", "call them back.", "warning");
+  else if (status === "FAILED") await tellPanel(order, "Confirmation call failed", reason || "no reason given", "warning");
+  else await tellPanel(order, "No answer to the confirmation call", "they did not answer or chose nothing.", "warning");
+};

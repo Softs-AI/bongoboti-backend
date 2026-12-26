@@ -108,6 +108,7 @@ const tools = {
   quote: async () => ({ content: "100 BDT" }),
   saveDraft: async () => ({ content: "saved" }),
   tellTeam: async () => undefined,
+  confirm: async () => ({ content: "Confirmed." }),
 };
 const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", askedTeam: "", history: [{ role: "user" as const, content: "hi" }], tools };
 

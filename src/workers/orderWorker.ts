@@ -139,7 +139,7 @@ export const processOrderBackground = async (
       }
     }
 
-    await draftBecameOrder(deletedOrder?.sessionId);
+    await draftBecameOrder(deletedOrder?.sessionId, orderId);
 
     // Optional debug
     if (!deletedOrder) {

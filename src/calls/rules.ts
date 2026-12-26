@@ -1,4 +1,5 @@
 /** Decisions about confirmation calls, without a database. */
+import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 
 /** Not over yet. Every other status is a result. */
 export const ACTIVE_STATUSES = ["STARTING", "PENDING", "DIALING", "RINGING", "ANSWERED", "WAITING_FOR_INPUT"];
@@ -53,12 +54,53 @@ export const whyNotCall = (draft: any, byStaff: boolean, now = Date.now()): stri
   return null;
 };
 
+/** The same for a placed order. Only staff call about those. */
+export const whyNotCallOrder = (order: any, now = Date.now()): string | null => {
+  if (order.orderStatus !== "Pending") return "This order is not pending any more.";
+  if (!(order.dueAmount > 0)) return "There is nothing left to pay on this order, and the call asks about cash on delivery.";
+  if (isActive(order.confirmationCall?.ref ? order.confirmationCall : undefined, now)) return "A call to this customer is on its way already.";
+  return null;
+};
+
+/** What the voice reads out. A placed order keeps the name on the line; a draft points to the product, which may be deleted. */
+export const spokenItems = (products: any[]): string[] =>
+  products
+    .map((p) => ({ name: p.productDetails?.name ?? p.name, quantity: p.quantity }))
+    .filter((p) => p.name)
+    .map((p) => (p.quantity > 1 ? `${p.quantity.toLocaleString("bn-BD")}টি ${p.name}` : p.name));
+
+/** The lines of the order the customer agreed to, or why it is no longer the same order. */
+export const orderFromDraft = (
+  draft: any,
+): { products: { productId: string; quantity: number }[]; delivery: string } | { problem: string } => {
+  if (!draft.products?.length || draft.products.some((p: any) => !p.productDetails?._id)) return { problem: "A product was deleted." };
+  const gone = draft.products.find((p: any) => !p.productDetails.isAvailable);
+  if (gone) return { problem: `${gone.productDetails.name} is out of stock.` };
+  const subtotal = draft.products.reduce((sum: number, p: any) => sum + p.productDetails.discountPrice * p.quantity, 0);
+  const charge = draft.totalAmount - subtotal;
+  if (charge !== DELIVERY_CHARGES.insideDhaka && charge !== DELIVERY_CHARGES.outsideDhaka) {
+    return { problem: `The prices changed: the customer agreed to ${draft.totalAmount} BDT.` };
+  }
+  return {
+    products: draft.products.map((p: any) => ({ productId: String(p.productDetails._id), quantity: p.quantity })),
+    delivery: charge === DELIVERY_CHARGES.insideDhaka ? "inside dhaka" : "outside dhaka",
+  };
+};
+
+/** The phone rang or was answered, but the customer chose nothing. */
+const MISSED = ["NO_ANSWER", "REJECTED", "UNREACHABLE", "NO_INPUT", "HUNG_UP", "INVALID_INPUT"];
+export const isMissed = (status?: string) => MISSED.includes(status ?? "");
+
 /** For the AI: what it may tell the customer about the call. */
 export const callForAi = (call: ConfirmationCall | undefined): string => {
   if (!call?.ref) return "";
   if (call.status === "CONFIRMED") return "The customer confirmed it in our automatic call.";
+  if (call.status === "CONFIRMED_CHAT") return "The customer confirmed it here in Messenger.";
   if (call.status === "CANCELLED") return "The customer cancelled it in our automatic call.";
   if (call.status === "HOLD") return "In our automatic call the customer asked for a person, who will call them.";
   if (isActive(call)) return "Our automatic call to confirm it is on its way.";
-  return "Our automatic call did not reach the customer or got no answer. Our team will call.";
+  if (isMissed(call.status)) {
+    return "Our automatic call got no answer, so the customer may confirm here instead: when they clearly say that this order is right, call confirm_order.";
+  }
+  return "Our automatic call did not work. Our team will call.";
 };

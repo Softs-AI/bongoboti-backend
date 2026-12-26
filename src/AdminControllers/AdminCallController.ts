@@ -2,6 +2,7 @@ import { RequestHandler } from "express";
 import mongoose from "mongoose";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import { CallEngineError, connectEngine } from "../calls/engine";
+import { callAboutPlacedOrder } from "../calls/orderCalls";
 import { callAbout } from "../calls/queue";
 import { callSettings, saveCallSettings } from "../calls/settings";
 import { AddNewHistory } from "../Utils/HistoryUtils";
@@ -72,5 +73,16 @@ export const callCustomer: RequestHandler = async (req, res) => {
     return problem ? fail(res, 400, problem) : res.json({ success: true });
   } catch (error) {
     return failed(res, "call", error);
+  }
+};
+
+/** The same for an order on the Orders page. */
+export const callAboutOrder: RequestHandler = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, "Order not found");
+    const problem = await callAboutPlacedOrder(req.params.id);
+    return problem ? fail(res, 400, problem) : res.json({ success: true });
+  } catch (error) {
+    return failed(res, "order call", error);
   }
 };

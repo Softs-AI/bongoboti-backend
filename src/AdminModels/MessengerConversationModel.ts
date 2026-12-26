@@ -20,8 +20,10 @@ export interface MessengerConversationDocument extends Document {
   lastCustomerMessageAt?: Date;
   /** Customer messages up to this moment have been dealt with. */
   answeredUpTo?: Date;
-  /** When an admin last turned a draft from here into an order. */
+  /** When a draft from here last became an order. */
   orderedAt?: Date;
+  /** The number of that order. */
+  orderNumber?: string;
 }
 
 const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
@@ -40,6 +42,7 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     lastCustomerMessageAt: { type: Date },
     answeredUpTo: { type: Date },
     orderedAt: { type: Date },
+    orderNumber: { type: String },
   },
   { timestamps: true },
 );

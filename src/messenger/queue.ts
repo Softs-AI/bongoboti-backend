@@ -13,7 +13,7 @@ import { emailStaff } from "./alerts";
 import { readAttachments } from "./files";
 import { sendCards, sendFile, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
-import { planCall } from "../calls/queue";
+import { confirmInChat, planCall } from "../calls/queue";
 import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { alertEmailsOr, loadConnection } from "./settings";
@@ -145,16 +145,16 @@ const catalogueOverview = async () =>
     .join("\n")
     .slice(0, 2500);
 
+export const isAiOn = async (conversationId: string): Promise<boolean> => {
+  const [connection, conversation] = await Promise.all([
+    loadConnection(),
+    MessengerConversation.findById(conversationId).select("aiOn aiPausedUntil").lean(),
+  ]);
+  return Boolean(connection?.aiEnabled && conversation?.aiOn && Number(conversation.aiPausedUntil ?? 0) <= Date.now());
+};
+
 const deps: ReplyDeps = {
-  async isAiOn(conversationId) {
-    const [connection, conversation] = await Promise.all([
-      loadConnection(),
-      MessengerConversation.findById(conversationId).select("aiOn aiPausedUntil").lean(),
-    ]);
-    return Boolean(
-      connection?.aiEnabled && conversation?.aiOn && Number(conversation.aiPausedUntil ?? 0) <= Date.now(),
-    );
-  },
+  isAiOn,
   unanswered: unansweredMessages,
   readFiles: readAttachments,
   aiRepliesLastHour: async (id) => aiRepliesLastHour(id),
@@ -193,6 +193,7 @@ const deps: ReplyDeps = {
         details: (slug) => getProductDetails(slug, known),
         show: (ids) => pickShown(ids, known),
         quote: quoteOrder,
+        confirm: () => confirmInChat(draftSessionId(conversationId)),
         async tellTeam(question) {
           await callTeam(conversationId, "A Messenger customer has a question", question);
         },

@@ -1,3 +1,4 @@
+import { aiResults } from "../messenger/results";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { randomUUID } from "crypto";
 import { RequestHandler } from "express";
@@ -331,5 +332,13 @@ export const testMessengerSettings: RequestHandler = async (_req, res) => {
     );
   } catch (error) {
     return failed(res, "test", error);
+  }
+};
+
+export const getAiResults: RequestHandler = async (_req, res) => {
+  try {
+    return res.json({ success: true, ...(await aiResults(7)) });
+  } catch (error) {
+    return failed(res, "results", error);
   }
 };
