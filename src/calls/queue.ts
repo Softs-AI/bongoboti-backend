@@ -12,7 +12,7 @@ import { bullRedisConnection } from "../workers/redisConnection";
 import { CallEngineError, placeCall } from "./engine";
 import { makeOrder } from "./makeOrder";
 import { recordOrderCall } from "./orderCalls";
-import { ACTIVE_STATUSES, fingerprintOf, isMissed, spokenItems, waitForHours, whyNotCall } from "./rules";
+import { ACTIVE_STATUSES, fingerprintOf, isMissed, mayConfirmInChat, spokenItems, waitForHours, whyNotCall } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
 const QUEUE = "confirmation-calls";
@@ -51,7 +51,8 @@ const failed = async (draft: any, reason: string) => {
     { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": reason } },
     { timestamps: false },
   );
-  await tellPanel(draft, "Confirmation call failed", `${draft.name} (${draft.phoneNumber}): ${reason}`, "warning");
+  const next = await askInChat(draft, "FAILED");
+  await tellPanel(draft, "Confirmation call failed", `${draft.name} (${draft.phoneNumber}): ${reason.replace(/\.$/, "")}.${next}`, "warning");
 };
 
 const conversationOf = (draft: any) => String(draft.sessionId).slice(DRAFT_PREFIX.length);
@@ -78,6 +79,27 @@ const writeTo = async (draft: any, words: { text: string; latin: string }): Prom
     () => true,
     () => false,
   );
+};
+
+/**
+ * After a call that brought no answer: asks the customer to confirm in Messenger, once for each order.
+ * Returns what staff should know, starting with a space.
+ */
+const askInChat = async (draft: any, status: string): Promise<string> => {
+  if (draft.status !== "Pending" || !(await isAiOn(conversationOf(draft)))) return "";
+  const order = fingerprintOf(draft);
+  if (draft.chatAskedFor === order) return " They were asked before to confirm in Messenger.";
+  const total = Number(draft.totalAmount);
+  const why = isMissed(status)
+    ? { text: "আপনার অর্ডারটি কনফার্ম করতে কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি।", latin: "Apnar order ta confirm korte call diyechilam, kintu apnake pai nai." }
+    : { text: "আপনার অর্ডারটি শুধু কনফার্ম করা বাকি।", latin: "Apnar order ta shudhu confirm kora baki." };
+  const sent = await writeTo(draft, {
+    text: `${why.text} ডেলিভারি চার্জসহ মোট ${total.toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব।`,
+    latin: `${why.latin} Delivery charge shoho mot ${total} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo.`,
+  });
+  if (!sent) return " Messenger took no message either: call them yourself.";
+  await IncompleteOrders.updateOne({ _id: draft._id }, { $set: { chatAskedFor: order } }, { timestamps: false });
+  return " The AI asked them to confirm in Messenger.";
 };
 
 const wasAsked = (draft: any) => Number(draft.placeAskedAt ?? 0) > Date.now() - ASK_AGAIN_MS;
@@ -201,11 +223,11 @@ const finishOrder = async (draft: any, how: "by phone" | "in Messenger"): Promis
   return orderId;
 };
 
-/** The customer said yes in the chat. Counts only after a call they missed, or the call would mean nothing. */
+/** The customer said yes in the chat. Counts only after a call that brought no answer, or the call would mean nothing. */
 export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean; orderNumber?: string }> => {
   const found: any = await IncompleteOrders.findOne({ sessionId }).lean();
   if (!found) return { content: "Nothing is saved for this customer.", isError: true };
-  if (!isMissed(found.confirmationCall?.status)) {
+  if (!mayConfirmInChat(found.confirmationCall?.status)) {
     return { content: "Not needed: the customer confirms in the call. Say that they will get one.", isError: true };
   }
   if (found.confirmationCall.fingerprint !== fingerprintOf(found)) {
@@ -260,15 +282,8 @@ export const recordCall = async (data: any): Promise<void> => {
     return;
   }
   if (status === "CANCELLED") return tellPanel(draft, "Order cancelled by phone", `${who} pressed 2.`, "warning");
-  if (status === "FAILED") return tellPanel(draft, "Confirmation call failed", `${who}: ${reason || "no reason given"}`, "warning");
-  let next = "";
-  if (isMissed(status) && draft.status === "Pending" && (await isAiOn(conversationOf(draft)))) {
-    const sent = await writeTo(draft, {
-      text: `আপনার অর্ডারটি কনফার্ম করতে কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি। ডেলিভারি চার্জসহ মোট ${Number(draft.totalAmount).toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব।`,
-      latin: `Apnar order ta confirm korte call diyechilam, kintu apnake pai nai. Delivery charge shoho mot ${draft.totalAmount} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo.`,
-    });
-    next = sent ? " The AI asked them to confirm in Messenger." : " Messenger took no message either: call them yourself.";
-  }
+  const next = mayConfirmInChat(status) ? await askInChat(draft, status) : "";
+  if (status === "FAILED") return tellPanel(draft, "Confirmation call failed", `${who}: ${reason || "no reason given"}.${next}`, "warning");
   return tellPanel(draft, "No answer to the confirmation call", `${who} did not answer or chose nothing.${next}`, "warning");
 };
 

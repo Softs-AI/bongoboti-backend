@@ -64,9 +64,9 @@ test("the AI says confirmed only when the customer did", () => {
   assert.equal(callForAi(undefined), "");
 });
 
-test("a customer who missed the call may confirm in the chat, one whose call failed may not", () => {
-  for (const status of ["NO_ANSWER", "REJECTED", "NO_INPUT", "HUNG_UP"]) assert.match(callForAi(called({ status }) as any), /confirm_order/);
-  for (const status of ["FAILED", "CANCELLED", "HOLD", "CONFIRMED"]) assert.doesNotMatch(callForAi(called({ status }) as any), /confirm_order/);
+test("a customer may confirm in the chat after a missed or a failed call", () => {
+  for (const status of ["FAILED", "NO_ANSWER", "REJECTED", "NO_INPUT", "HUNG_UP"]) assert.match(callForAi(called({ status }) as any), /confirm_order/);
+  for (const status of ["CANCELLED", "HOLD", "CONFIRMED"]) assert.doesNotMatch(callForAi(called({ status }) as any), /confirm_order/);
   assert.match(callForAi(called({ status: "CONFIRMED_CHAT" }) as any), /confirmed it here/);
 });
 

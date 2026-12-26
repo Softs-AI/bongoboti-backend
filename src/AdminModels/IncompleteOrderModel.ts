@@ -43,6 +43,8 @@ const incompleteOrderSchema = new mongoose.Schema(
     totalAmount: { type: Number, required: false },
     /** When the customer was asked whether the address is in Dhaka. */
     placeAskedAt: { type: Date, required: false },
+    /** The order (its fingerprint) that the customer was asked to confirm in Messenger. */
+    chatAskedFor: { type: String, required: false },
     /** The automatic call that asks the customer to confirm; see src/calls. */
     confirmationCall: {
       ref: { type: String },

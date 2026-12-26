@@ -91,6 +91,9 @@ export const orderFromDraft = (
 const MISSED = ["NO_ANSWER", "REJECTED", "UNREACHABLE", "NO_INPUT", "HUNG_UP", "INVALID_INPUT"];
 export const isMissed = (status?: string) => MISSED.includes(status ?? "");
 
+/** The call did not get an answer out of the customer, so they may give it in the chat. */
+export const mayConfirmInChat = (status?: string) => isMissed(status) || status === "FAILED";
+
 /** For the AI: what it may tell the customer about the call. */
 export const callForAi = (call: ConfirmationCall | undefined): string => {
   if (!call?.ref) return "";
@@ -99,8 +102,8 @@ export const callForAi = (call: ConfirmationCall | undefined): string => {
   if (call.status === "CANCELLED") return "The customer cancelled it in our automatic call.";
   if (call.status === "HOLD") return "In our automatic call the customer asked for a person, who will call them.";
   if (isActive(call)) return "Our automatic call to confirm it is on its way.";
-  if (isMissed(call.status)) {
-    return "Our automatic call got no answer, so the customer may confirm here instead: when they clearly say that this order is right, call confirm_order.";
+  if (mayConfirmInChat(call.status)) {
+    return `Our automatic call ${isMissed(call.status) ? "got no answer" : "could not be made"}, so the customer may confirm here instead: when they clearly say that this order is right, call confirm_order.`;
   }
   return "Our automatic call did not work. Our team will call.";
 };
