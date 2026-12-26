@@ -5,10 +5,10 @@ import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import { canReply } from "../messenger/events";
-import { MetaApiError, subscribePage, testConnection } from "../messenger/metaApi";
+import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
 import { pingInbox, sendAndStoreText } from "../messenger/queue";
-import { connectionStatus, loadConnection, saveConnection } from "../messenger/settings";
+import { connectionStatus, loadConnection, loadVerifyToken, MessengerConnection, saveConnection } from "../messenger/settings";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 import { attachLabels } from "../Utils/productAttributes";
 
@@ -164,15 +164,20 @@ export const markConversationRead: RequestHandler = async (req, res) => {
 const sendSettings = async (res: any, notice?: string) =>
   res.json({ success: true, ...(await connectionStatus()), ...(notice ? { notice } : {}) });
 
+const deliverMessagesHere = async (c: MessengerConnection) => {
+  await registerWebhook(c.pageToken, c.appSecret, await loadVerifyToken());
+  await subscribePage(c);
+};
+
 /** What went wrong, or undefined. The connection stays saved either way. */
 const subscribe = async () => {
   const connection = await loadConnection();
   if (!connection) return "Saved. The Page is connected once the Page ID, token and app secret are all here.";
   try {
-    await subscribePage(connection);
+    await deliverMessagesHere(connection);
     return undefined;
   } catch (error: any) {
-    return `Saved, but Meta did not turn on message delivery yet: ${error?.message}. Add the webhook in the Meta app, then press Test connection.`;
+    return `Saved, but Meta did not turn on message delivery yet: ${error?.message}. Check the app secret, then press Test connection.`;
   }
 };
 
@@ -233,7 +238,7 @@ export const testMessengerSettings: RequestHandler = async (_req, res) => {
     const connection = await loadConnection();
     if (!connection) return fail(res, 400, "Save the Page ID, token and app secret first.");
     await testConnection(connection.pageId, connection.pageToken);
-    await subscribePage(connection);
+    await deliverMessagesHere(connection);
     return await sendSettings(res, "The Page is connected and Meta delivers its messages here.");
   } catch (error) {
     return failed(res, "test", error);

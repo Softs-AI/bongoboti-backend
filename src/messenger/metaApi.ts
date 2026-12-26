@@ -9,6 +9,7 @@ const MAX_CARDS = 10;
 const MAX_CARD_TEXT = 80;
 /** Comes back in Meta's echo, so our own messages are told apart from staff's. */
 export const OWN_METADATA = "bongoboti";
+const WEBHOOK_URL = `${(process.env.PUBLIC_API_URL || "https://api.bongoboti.com").replace(/\/+$/, "")}/v1/messenger/webhook`;
 const WEBHOOK_FIELDS = "messages,messaging_postbacks,message_echoes";
 
 type PageAccess = { pageId: string; pageToken: string };
@@ -141,6 +142,20 @@ export const testConnection = async (pageId: string, pageToken: string): Promise
     throw new MetaApiError("This token belongs to another Page or to a person, not to this Page ID.");
   }
   return { pageName: String(data?.name ?? "") };
+};
+
+/** Gives the Meta app our webhook address. Meta calls the address before it answers. */
+export const registerWebhook = async (pageToken: string, appSecret: string, verifyToken: string): Promise<void> => {
+  // "app" is the app that the token belongs to, so nobody has to look up its id.
+  const app = await call("get", "app", pageToken, { fields: "id" });
+  const appId = String(app?.id ?? "");
+  if (!/^\d+$/.test(appId)) throw new MetaApiError("Meta did not say which app this token belongs to.");
+  await call("post", `${appId}/subscriptions`, `${appId}|${appSecret}`, {
+    object: "page",
+    callback_url: WEBHOOK_URL,
+    verify_token: verifyToken,
+    fields: WEBHOOK_FIELDS,
+  });
 };
 
 /** Tells Meta to send this Page's messages to our webhook. */
