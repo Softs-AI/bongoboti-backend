@@ -165,14 +165,14 @@ const sendSettings = async (res: any, notice?: string) =>
   res.json({ success: true, ...(await connectionStatus()), ...(notice ? { notice } : {}) });
 
 const deliverMessagesHere = async (c: MessengerConnection) => {
-  await registerWebhook(c.pageToken, c.appSecret, await loadVerifyToken());
+  await registerWebhook(c.appId, c.appSecret, await loadVerifyToken());
   await subscribePage(c);
 };
 
 /** What went wrong, or undefined. The connection stays saved either way. */
 const subscribe = async () => {
   const connection = await loadConnection();
-  if (!connection) return "Saved. The Page is connected once the Page ID, token and app secret are all here.";
+  if (!connection) return "Saved. The Page is connected once the App ID, Page ID, token and app secret are all here.";
   try {
     await deliverMessagesHere(connection);
     return undefined;
@@ -195,32 +195,39 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
     const given = (key: string) => (typeof body?.[key] === "string" ? body[key].trim() : "");
     const [pageToken, appSecret] = [given("pageToken"), given("appSecret")];
     const status = await connectionStatus();
+    const appId = given("appId") || status.appId;
     const pageId = given("pageId") || status.pageId;
     const patch: Parameters<typeof saveConnection>[0] = {};
 
     const pageChanged = pageId !== status.pageId;
-    if (pageToken || pageChanged) {
+    const connecting = Boolean(pageToken || appSecret || pageChanged || appId !== status.appId);
+    if (connecting) {
+      if (!/^\d{5,30}$/.test(appId)) return fail(res, 400, "The App ID is a number. Find it at the top of the app in Meta.");
       if (!/^\d{5,30}$/.test(pageId)) return fail(res, 400, "The Page ID is a number. Find it in the Page's About section.");
-      if (pageChanged && !pageToken) return fail(res, 400, "Enter the token of the new Page too.");
-      const { pageName } = await testConnection(pageId, pageToken);
-      Object.assign(patch, { pageId, pageName, pageToken });
-    }
-    if (appSecret) {
-      if (!/^[A-Za-z0-9]{16,128}$/.test(appSecret)) return fail(res, 400, "The app secret does not look right.");
-      patch.appSecret = appSecret;
+      if (pageChanged && !pageToken) return fail(res, 400, "Enter the Page access token of this Page too.");
+      if (appSecret && !/^[A-Za-z0-9]{16,128}$/.test(appSecret)) return fail(res, 400, "The app secret does not look right.");
+      const saved = await loadConnection();
+      const next = {
+        appId,
+        pageId,
+        pageToken: pageToken || saved?.pageToken || "",
+        appSecret: appSecret || saved?.appSecret || "",
+      };
+      if (!next.pageToken) return fail(res, 400, "Enter the Page access token too.");
+      if (!next.appSecret) return fail(res, 400, "Enter the app secret too.");
+      Object.assign(patch, next, await testConnection(next));
     }
     if (typeof body?.shopFacts === "string") patch.shopFacts = body.shopFacts.trim().slice(0, 5000);
     let notice: string | undefined;
     if (typeof body?.aiEnabled === "boolean") {
       if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Dalal Chat page first.");
-      const connected = pageId && (pageToken || status.tokenEnding) && (appSecret || status.hasAppSecret);
-      if (body.aiEnabled && !connected) {
+      if (body.aiEnabled && !connecting && !status.connected) {
         return fail(res, 400, "Connect the Page before turning AI on.");
       }
       patch.aiEnabled = body.aiEnabled;
     }
     await saveConnection(patch, req.body.user._id);
-    if (patch.pageToken || patch.appSecret) notice = await subscribe();
+    if (connecting) notice = await subscribe();
     await AddNewHistory({
       userId: String(req.body.user._id),
       title: "Messenger settings",
@@ -236,8 +243,8 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
 export const testMessengerSettings: RequestHandler = async (_req, res) => {
   try {
     const connection = await loadConnection();
-    if (!connection) return fail(res, 400, "Save the Page ID, token and app secret first.");
-    await testConnection(connection.pageId, connection.pageToken);
+    if (!connection) return fail(res, 400, "Save the App ID, Page ID, token and app secret first.");
+    await testConnection(connection);
     await deliverMessagesHere(connection);
     return await sendSettings(res, "The Page is connected and Meta delivers its messages here.");
   } catch (error) {

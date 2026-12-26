@@ -135,21 +135,32 @@ export const fetchProfileName = async (c: PageAccess, psid: string): Promise<str
   }
 };
 
-export const testConnection = async (pageId: string, pageToken: string): Promise<{ pageName: string }> => {
-  // A Page token answers "me" with its own Page, so a wrong pair is noticed.
-  const data = await call("get", "me", pageToken, { fields: "id,name" });
-  if (String(data?.id) !== pageId) {
-    throw new MetaApiError("This token belongs to another Page or to a person, not to this Page ID.");
+type AppAccess = PageAccess & { appId: string; appSecret: string };
+
+const NEEDED_PERMISSIONS = ["pages_messaging", "pages_manage_metadata"];
+
+/**
+ * Asks Meta what the token is. Reading the Page itself would need
+ * pages_read_engagement, a permission that answering messages does not.
+ */
+export const testConnection = async (c: AppAccess): Promise<{ pageName: string }> => {
+  const answer = await call("get", "debug_token", `${c.appId}|${c.appSecret}`, { input_token: c.pageToken });
+  const token = answer?.data ?? {};
+  if (!token.is_valid) {
+    throw new MetaApiError(String(token.error?.message ?? "The Page token is not valid.").slice(0, 300));
   }
-  return { pageName: String(data?.name ?? "") };
+  if (token.profile_id && String(token.profile_id) !== c.pageId) {
+    throw new MetaApiError("This token belongs to another Page, not to this Page ID.");
+  }
+  const missing = NEEDED_PERMISSIONS.filter((name) => !(token.scopes ?? []).includes(name));
+  if (missing.length) throw new MetaApiError(`The Page token lacks a permission: ${missing.join(", ")}.`);
+  // The name is only for show, and not every token may read it.
+  const page = await call("get", "me", c.pageToken, { fields: "name" }).catch(() => undefined);
+  return { pageName: String(page?.name ?? "") };
 };
 
 /** Gives the Meta app our webhook address. Meta calls the address before it answers. */
-export const registerWebhook = async (pageToken: string, appSecret: string, verifyToken: string): Promise<void> => {
-  // "app" is the app that the token belongs to, so nobody has to look up its id.
-  const app = await call("get", "app", pageToken, { fields: "id" });
-  const appId = String(app?.id ?? "");
-  if (!/^\d+$/.test(appId)) throw new MetaApiError("Meta did not say which app this token belongs to.");
+export const registerWebhook = async (appId: string, appSecret: string, verifyToken: string): Promise<void> => {
   await call("post", `${appId}/subscriptions`, `${appId}|${appSecret}`, {
     object: "page",
     callback_url: WEBHOOK_URL,

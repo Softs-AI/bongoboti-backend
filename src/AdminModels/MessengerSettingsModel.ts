@@ -6,6 +6,7 @@ import mongoose, { Document, Schema, Types } from "mongoose";
  */
 export interface MessengerSettingsDocument extends Document {
   key: string;
+  appId?: string;
   pageId?: string;
   pageName?: string;
   encryptedPageToken?: string;
@@ -21,6 +22,7 @@ export interface MessengerSettingsDocument extends Document {
 const MessengerSettingsSchema = new Schema<MessengerSettingsDocument>(
   {
     key: { type: String, required: true, unique: true },
+    appId: { type: String },
     pageId: { type: String },
     pageName: { type: String },
     encryptedPageToken: { type: String },

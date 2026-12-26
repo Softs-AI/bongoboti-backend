@@ -5,6 +5,7 @@ import { decryptSecret, encryptSecret } from "./secrets";
 const ONLY = { key: "page" };
 
 export interface MessengerConnection {
+  appId: string;
   pageId: string;
   pageName: string;
   pageToken: string;
@@ -14,11 +15,12 @@ export interface MessengerConnection {
   shopFacts: string;
 }
 
-/** Null until the Page id, its token and the app secret are all saved. */
+/** Null until the app id, the Page id, its token and the app secret are all saved. */
 export const loadConnection = async (): Promise<MessengerConnection | null> => {
   const saved = await MessengerSettings.findOne(ONLY).lean();
-  if (!saved?.pageId || !saved.encryptedPageToken || !saved.encryptedAppSecret) return null;
+  if (!saved?.appId || !saved.pageId || !saved.encryptedPageToken || !saved.encryptedAppSecret) return null;
   return {
+    appId: saved.appId,
     pageId: saved.pageId,
     pageName: saved.pageName ?? "",
     pageToken: decryptSecret(saved.encryptedPageToken),
@@ -66,7 +68,8 @@ export const connectionStatus = async () => {
   const verifyToken = await loadVerifyToken();
   const saved = await MessengerSettings.findOne(ONLY).lean();
   return {
-    connected: Boolean(saved?.pageId && saved.encryptedPageToken && saved.encryptedAppSecret),
+    connected: Boolean(saved?.appId && saved.pageId && saved.encryptedPageToken && saved.encryptedAppSecret),
+    appId: saved?.appId ?? "",
     pageId: saved?.pageId ?? "",
     pageName: saved?.pageName ?? "",
     tokenEnding: saved?.tokenEnding ?? "",
