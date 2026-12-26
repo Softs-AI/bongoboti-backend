@@ -4,6 +4,7 @@ import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import Product from "../Models/ProductsModel";
 import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
+import { callForAi } from "../calls/rules";
 import type { ToolOutcome } from "../Utils/catalogueTools";
 
 const MAX_QUANTITY = 20;
@@ -83,9 +84,10 @@ export const checkDraft = (input: any, products: Map<string, DraftProduct>): Che
 
 const DELIVERY = `Delivery charge: ${DELIVERY_CHARGES.insideDhaka} BDT inside Dhaka, ${DELIVERY_CHARGES.outsideDhaka} BDT outside Dhaka.`;
 /** With the total once it is known where the order goes. */
+const chargeFor = (insideDhaka: boolean) => (insideDhaka ? DELIVERY_CHARGES.insideDhaka : DELIVERY_CHARGES.outsideDhaka);
 const totals = (subtotal: number, insideDhaka?: unknown) => {
   if (typeof insideDhaka !== "boolean") return `Products: ${subtotal} BDT, before delivery. ${DELIVERY}`;
-  const charge = insideDhaka ? DELIVERY_CHARGES.insideDhaka : DELIVERY_CHARGES.outsideDhaka;
+  const charge = chargeFor(insideDhaka);
   return `Products ${subtotal} BDT + delivery ${charge} BDT (${insideDhaka ? "inside" : "outside"} Dhaka) = total ${subtotal + charge} BDT.`;
 };
 
@@ -132,7 +134,7 @@ export const orderStateFor = async (conversationId: string): Promise<string> => 
     const items = draft.products
       .filter((p: any) => p.productDetails)
       .map((p: any) => `${p.quantity} x ${p.productDetails.name} (id ${p.productDetails.id})`);
-    return `Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`;
+    return `Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`;
   }
   if (conversation?.orderedAt) return "Our team has turned this customer's request into an order. For anything about it, call request_human.";
   return "Nothing is saved yet.";
@@ -143,6 +145,7 @@ export const saveDraft = async (
   conversationId: string,
   input: any,
 ): Promise<ToolOutcome & { created?: boolean; draft?: Draft }> => {
+  const place = input?.inside_dhaka;
   const checked = checkDraft(input, await productsFor(input?.items));
   if (!checked.ok) return { content: checked.problem, isError: true };
 
@@ -156,12 +159,14 @@ export const saveDraft = async (
   }
 
   const { note, ...fields } = checked.draft;
-  const sums = totals(checked.subtotal, input?.inside_dhaka);
+  const sums = totals(checked.subtotal, place);
+  const total = fields.deliveryAddress && typeof place === "boolean" ? { totalAmount: checked.subtotal + chargeFor(place) } : null;
   const adminNote = ["Order draft from Messenger.", sums, note].filter(Boolean).join(" ");
   await IncompleteOrders.updateOne(
     { sessionId },
     {
-      $set: { ...fields, notes: mergeNotes(existing?.notes ?? [], adminNote, new Date()) },
+      ...(total ? {} : { $unset: { totalAmount: 1 } }),
+      $set: { ...fields, ...total, notes: mergeNotes(existing?.notes ?? [], adminNote, new Date()) },
       // The Incomplete orders page and its count look for this status.
       $setOnInsert: { status: "Pending" },
     },
@@ -170,7 +175,9 @@ export const saveDraft = async (
   return {
     content: `Saved, not confirmed. ${sums} ${
       fields.deliveryAddress
-        ? "Repeat the products, name, mobile number, address and total, and say our team will call to confirm."
+        ? total
+          ? "Repeat the products, name, mobile number, address and total, and say they will get a call to confirm."
+          : "Save again with inside_dhaka: true or false for this address. If you cannot tell, ask the customer."
         : "The delivery address is still missing: ask for it, then save again."
     }`,
     created: !existing,

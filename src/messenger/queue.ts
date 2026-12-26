@@ -5,6 +5,7 @@ import { getGeminiClient } from "../assistant/geminiClient";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { Card, getProductDetails, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
 import { getAttributes } from "../Utils/attributeStore";
+import { callSettings } from "../calls/settings";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { runAgent } from "./agent";
@@ -12,9 +13,10 @@ import { emailStaff } from "./alerts";
 import { readAttachments } from "./files";
 import { sendCards, sendFile, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
-import { orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
+import { planCall } from "../calls/queue";
+import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
-import { loadConnection } from "./settings";
+import { alertEmailsOr, loadConnection } from "./settings";
 import { aiRepliesLastHour, historyFor, markAnswered, storeOutgoing, unansweredMessages } from "./store";
 
 const QUEUE = "messenger-replies";
@@ -90,13 +92,19 @@ export const sendAndStoreFile = async (
   pingInbox();
 };
 
-/** In the admin panel, and by email to the addresses in the settings. */
-const notify = async (conversationId: string, type: "messenger_needs_human" | "messenger_order_draft", title: string, message: string) => {
-  const connection = await loadConnection();
+export const alertEmails = async () => alertEmailsOr((await loadConnection())?.alertEmails);
+
+/** In the admin panel, and by email. */
+const notify = async (
+  conversationId: string,
+  type: "messenger_needs_human" | "messenger_order_draft",
+  title: string,
+  message: string,
+  byEmail = true,
+) => {
+  const to = byEmail ? await alertEmails() : [];
   // Not awaited: the customer's answer must not wait for a mail server.
-  if (connection?.alertEmails.length) {
-    void emailStaff(connection.alertEmails, title, message, conversationLink(conversationId)).catch(() => undefined);
-  }
+  if (to.length) void emailStaff(to, title, message, conversationLink(conversationId)).catch(() => undefined);
   await createAdminNotification({
     type,
     severity: type === "messenger_needs_human" ? "warning" : "info",
@@ -112,7 +120,7 @@ const notify = async (conversationId: string, type: "messenger_needs_human" | "m
  * Marks the customer as needing a person. The AI goes on answering: often
  * nobody is there to take over. Returns false when staff knew already.
  */
-const callTeam = async (conversationId: string, title: string, reason: string): Promise<boolean> => {
+export const callTeam = async (conversationId: string, title: string, reason: string): Promise<boolean> => {
   const now = new Date();
   const flagged = await MessengerConversation.findOneAndUpdate(
     {
@@ -190,8 +198,13 @@ const deps: ReplyDeps = {
         },
         async saveDraft(input) {
           const { created, draft, ...outcome } = await saveDraft(conversationId, input);
+          // The order is saved either way: staff can call from the panel.
+          if (draft) await planCall(draftSessionId(conversationId)).catch(() => console.error("calls: could not plan a call"));
           if (created && draft) {
-            await notify(conversationId, "messenger_order_draft", "New Messenger order draft", `${draft.name} (${draft.phoneNumber}) wants to order. Check the draft and confirm it.`);
+            const { enabled } = await callSettings();
+            const next = enabled ? "They are called to confirm it." : "Check the draft and confirm it.";
+            // With calls on, the email comes once the customer has confirmed.
+            await notify(conversationId, "messenger_order_draft", "New Messenger order draft", `${draft.name} (${draft.phoneNumber}) wants to order. ${next}`, !enabled);
           }
           pingInbox();
           return outcome;

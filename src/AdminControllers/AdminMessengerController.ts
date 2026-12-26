@@ -305,12 +305,12 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
 
 export const testAlertEmail: RequestHandler = async (_req, res) => {
   try {
-    const { alertEmails } = await connectionStatus();
-    if (!alertEmails.length) return fail(res, 400, "Save an email address first.");
+    const { alertsGoTo } = await connectionStatus();
+    if (!alertsGoTo.length) return fail(res, 400, "Save an email address first.");
     const problem = await emailStaff(
-      alertEmails,
+      alertsGoTo,
       "Test email from Messenger",
-      "Emails like this one come when a customer needs a person, or when the AI saves an order.",
+      "Emails like this one come when a customer needs a person, or when an order comes in.",
       "/messenger",
     );
     return problem ? fail(res, 502, `The email was not sent: ${problem}`) : res.json({ success: true });

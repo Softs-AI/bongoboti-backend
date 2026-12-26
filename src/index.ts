@@ -18,6 +18,7 @@ import { startRealtimeTrafficBroadcast } from "./Utils/RealtimeTrafficBroadcaste
 import { startEventLoopMonitor } from "./Utils/ProcessHealth";
 import { startBirthdayGreetingScheduler } from "./Utils/BirthdayGreeting";
 import { startMessengerWorker } from "./messenger/queue";
+import { startCallWorker } from "./calls/queue";
 // import "./workers/orderWorker";
 
 // Workers can share any TCP connection
@@ -48,6 +49,8 @@ app.use(
 app.use("/v1/admin/ai", express.json({ limit: "1mb" }));
 // Meta signs the exact bytes of its webhook, so that body stays unparsed.
 app.use("/v1/messenger/webhook", express.raw({ type: "application/json", limit: "1mb" }));
+// So does the call engine.
+app.use("/v1/calls/webhook", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Browser origins allowed to call the API. Hardcoded defaults cover local dev
@@ -128,6 +131,7 @@ mongoose
       startRealtimeTrafficBroadcast();
       startBirthdayGreetingScheduler();
       startMessengerWorker();
+      startCallWorker();
     })
   )
   .catch(() => console.log("Database Connection Failed"));

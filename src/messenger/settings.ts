@@ -1,5 +1,7 @@
 import { randomBytes } from "crypto";
 import MessengerSettings from "../AdminModels/MessengerSettingsModel";
+import ShopSettings from "../AdminModels/ShopSettingsModel";
+import { isEmail } from "../Utils/sendMail";
 import { decryptSecret, encryptSecret } from "./secrets";
 
 const ONLY = { key: "page" };
@@ -31,6 +33,13 @@ export const loadConnection = async (): Promise<MessengerConnection | null> => {
     shopFacts: saved.shopFacts ?? "",
     alertEmails: saved.alertEmails ?? [],
   };
+};
+
+/** The saved addresses, else the shop's own from Shop settings. */
+export const alertEmailsOr = async (saved: string[] | undefined): Promise<string[]> => {
+  if (saved?.length) return saved;
+  const shop: any = await ShopSettings.findOne().select("email").lean();
+  return isEmail(shop?.email ?? "") ? [shop.email] : [];
 };
 
 /** Made once and kept, so Meta can check the webhook before a token is saved. */
@@ -80,5 +89,7 @@ export const connectionStatus = async () => {
     aiEnabled: Boolean(saved?.aiEnabled),
     shopFacts: saved?.shopFacts ?? "",
     alertEmails: saved?.alertEmails ?? [],
+    /** Where alerts go. */
+    alertsGoTo: await alertEmailsOr(saved?.alertEmails),
   };
 };

@@ -40,6 +40,7 @@ import AdminMetaCatalogRoutes from "./AdminMetaCatalogRoutes";
 import AdminAiRoutes from "./AdminAiRoutes";
 import AdminAssistantRoutes from "./AdminAssistantRoutes";
 import AdminMessengerRoutes from "./AdminMessengerRoutes";
+import AdminCallRoutes from "./AdminCallRoutes";
 import AdminAttributeRoutes from "./AdminAttributeRoutes";
 
 const router = Router();
@@ -91,4 +92,5 @@ router.use("/ai", AdminAiRoutes);
 router.use("/assistant", AdminAssistantRoutes);
 router.use("/attributes", AdminAttributeRoutes);
 router.use("/messenger", AdminMessengerRoutes);
+router.use("/calls", AdminCallRoutes);
 export default router;

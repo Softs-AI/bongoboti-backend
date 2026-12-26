@@ -39,6 +39,17 @@ const incompleteOrderSchema = new mongoose.Schema(
       required: false,
     },
     notes: [notesSchema],
+    /** With delivery. Only on Messenger drafts, once it is known where they go. */
+    totalAmount: { type: Number, required: false },
+    /** The automatic call that asks the customer to confirm; see src/calls. */
+    confirmationCall: {
+      ref: { type: String },
+      status: { type: String },
+      reason: { type: String },
+      attempts: { type: Number },
+      fingerprint: { type: String },
+      at: { type: Date },
+    },
     products: [
       {
         productDetails: {

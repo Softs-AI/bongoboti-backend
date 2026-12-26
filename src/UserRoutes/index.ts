@@ -26,6 +26,7 @@ import WishlistRoutes from "./WishlistRoutes";
 
 import AttributeRoutes from "./AttributeRoutes";
 import MessengerRoutes from "./MessengerRoutes";
+import CallRoutes from "./CallRoutes";
 
 const router = Router();
 
@@ -56,5 +57,6 @@ router.use("/wallet", WalletRoutes);
 
 router.use("/attributes", AttributeRoutes);
 router.use("/messenger", MessengerRoutes);
+router.use("/calls", CallRoutes);
 
 export default router;

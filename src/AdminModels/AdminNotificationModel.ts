@@ -13,7 +13,8 @@ export type AdminNotificationType =
   | "product_updated"
   | "product_deleted"
   | "messenger_needs_human"
-  | "messenger_order_draft";
+  | "messenger_order_draft"
+  | "confirmation_call";
 
 export type AdminNotificationSeverity = "info" | "warning" | "critical";
 

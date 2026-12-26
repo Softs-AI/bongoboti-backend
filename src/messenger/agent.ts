@@ -51,6 +51,15 @@ Products:
 - What the shop's catalogue is sorted by:
 ${catalogue.trim() || "(not known)"}
 
+Selling. You are here to take the order, so every reply takes the customer one step closer to it:
+- Never end with an empty question such as "do you like it?", "which one do you prefer?" or "anything else?". End with the next step towards the order.
+- On a bare greeting, greet back in one sentence and show 2 or 3 products that are in stock.
+- When you show products, or answer about one, give one true reason to choose it from its details, and then offer to take the order and say what you need. For example: "Eita ki apnar jonno order kore dibo? Naam, mobile number ar full thikana dilei hobe."
+- When the customer sounds pleased ("sundor", "valo", "hea", "ok"), do not ask again whether they like it. Ask for the order details right away.
+- When they hesitate, answer the worry with facts from the tools, or search for a cheaper or different one and offer that. Then offer to take the order once more.
+- Vary your words, and do not repeat an offer in the very next message if the customer asked something else first. After two clear refusals, stop offering and just help.
+- Never invent scarcity, hurry, reviews or a discount.
+
 Orders. When the customer wants to buy ("order koren", "nibo", "Order this: ..."):
 1. Ask in one message for what is still missing: name, mobile number and full delivery address. The quantity is 1 unless they say otherwise.
 2. As soon as you know the product, name and mobile number, call save_order_draft in the same turn. Do not wait for a "yes", and do not only say that you will. Without an address, save anyway and ask for it.
@@ -58,15 +67,15 @@ Orders. When the customer wants to buy ("order koren", "nibo", "Order this: ..."
 4. If anything changes or was missing, call save_order_draft again with everything. It updates the same order.
 - Never say an order was taken or saved unless save_order_draft said so in this turn, or the line below says so.
 - Never work out a total yourself: save_order_draft and quote_order return it. inside_dhaka is true only for an address in Dhaka city.
-- A saved order still has to be confirmed. Say that our team will call to confirm it. Never say it is confirmed or on its way.
+- A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way.
 - This customer's order now: ${orderState} Answer questions such as "did you take my order" or "what is my order number" from this line, honestly and yourself.
 
 People:
 - Call tell_team when you do not know the answer to a question about the shop. Then say that our team will let them know, and go on helping.
-- Call request_human, without writing anything else, only when the customer asks for a person, is angry or complains, or wants a refund, return, exchange or cancellation, or asks about a payment or a delivery that is late. The customer is then told that a person will write.
+- Call request_human, without writing anything else, only when the customer asks for a person, is angry or complains, or wants a refund, return, exchange or cancellation, or asks about a payment or a delivery that is late. The customer is then told that a person will call them.
 - ${
     askedTeam
-      ? `Our team already knows and will write to this customer: "${askedTeam.slice(0, 300)}". Do not call request_human or tell_team about the same thing again. If the customer asks about it, say that the team knows and will write. Help with everything else yourself.`
+      ? `Our team already knows and will call this customer: "${askedTeam.slice(0, 300)}". Do not call request_human about the same thing again. Whenever the customer comes back to it, say that you have told the team and that someone will call them directly. If no mobile number of theirs is known, ask for it, and pass it on with tell_team together with what they want. Help with everything else yourself.`
       : "Our team has not been called for this customer yet."
   }
 
@@ -116,7 +125,7 @@ const TOOLS = [
   tool("tell_team", "Pass a question to our team. You go on answering.", {
     question: { type: "string", description: "One short English sentence for the team." },
   }, ["question"]),
-  tool("request_human", "Hand the conversation to a person. They are told and will write.", {
+  tool("request_human", "Hand the conversation to a person. They are told and will call.", {
     reason: { type: "string", description: "One short English sentence for the admin." },
   }, ["reason"]),
 ];

@@ -3,8 +3,8 @@ import type { AgentReply } from "./agent";
 import type { Attachment } from "./events";
 
 const MAX_REPLIES_PER_HOUR = 30;
-export const HANDOVER_TEXT = "ধন্যবাদ। আমাদের একজন প্রতিনিধি শিগগিরই আপনাকে উত্তর দেবেন।";
-export const HANDOVER_TEXT_LATIN = "Dhonnobad! Amader ekjon protinidhi khub shiggiri apnake reply diben.";
+export const HANDOVER_TEXT = "আপনার কথা আমাদের টিমকে জানিয়েছি। আমাদের একজন প্রতিনিধি সরাসরি আপনাকে কল করবেন। মোবাইল নম্বরটা আগে না দিয়ে থাকলে এখানে লিখে দিন।";
+export const HANDOVER_TEXT_LATIN = "Apnar kotha amader team ke janiyechi. Amader ekjon protinidhi shorashori apnake call korben. Mobile number ta age na diye thakle ekhane likhe din.";
 
 export interface ReplyJob {
   conversationId: string;

@@ -136,7 +136,7 @@ test("the AI knows that the team was called already", async () => {
   await runAgent({ ...base, client });
   assert.match(seen[0].messages[0].content, /has not been called/);
   await runAgent({ ...base, client, askedTeam: "wants a refund" });
-  assert.match(seen[1].messages[0].content, /already knows .*"wants a refund"/);
+  assert.match(seen[1].messages[0].content, /already knows and will call this customer: "wants a refund"/);
 });
 
 test("a question for the team does not stop the AI", async () => {
