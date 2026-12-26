@@ -12,9 +12,29 @@ services:
       # from a local .env must not move the server to another port (-> 502).
       - PORT=5000
       - NODE_ENV=production
+      # Pinned as well: a 127.0.0.1 address from a local .env is this container
+      # itself, where no Redis runs. Then Messenger gets no AI replies.
+      - REDIS_ACCESS_KEY=redis://bongoboti-queue:6379
     networks:
       - web
+      - private
+
+  # Holds the Messenger reply queue. Only the app can reach it.
+  bongoboti-queue:
+    image: redis:7-alpine
+    restart: always
+    # Kept on disk, so waiting replies survive a deploy. A queue must never
+    # have entries thrown away to save memory.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - queue-data:/data
+    networks:
+      - private
 
 networks:
   web:
-   external: true
+    external: true
+  private:
+
+volumes:
+  queue-data:
