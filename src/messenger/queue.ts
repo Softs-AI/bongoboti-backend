@@ -185,7 +185,8 @@ const deps: ReplyDeps = {
       model: FAST_MODELS[0],
       history,
       shopFacts: connection.shopFacts,
-      orderState,
+      orderState: orderState.text,
+      orderNumbers: orderState.orderNumbers,
       catalogue,
       askedTeam: conversation.needsHuman ? conversation.humanReason : "",
       tools: {

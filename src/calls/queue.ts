@@ -202,7 +202,7 @@ const finishOrder = async (draft: any, how: "by phone" | "in Messenger"): Promis
 };
 
 /** The customer said yes in the chat. Counts only after a call they missed, or the call would mean nothing. */
-export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean }> => {
+export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean; orderNumber?: string }> => {
   const found: any = await IncompleteOrders.findOne({ sessionId }).lean();
   if (!found) return { content: "Nothing is saved for this customer.", isError: true };
   if (!isMissed(found.confirmationCall?.status)) {
@@ -221,6 +221,7 @@ export const confirmInChat = async (sessionId: string): Promise<{ content: strin
   if (!draft) return { content: "This order cannot be confirmed here any more. Call tell_team.", isError: true };
   const orderId = await finishOrder(draft, "in Messenger");
   return {
+    ...(orderId ? { orderNumber: orderId } : {}),
     content: `Confirmed. Thank the customer${orderId ? ` and give them the order number ${orderId}` : " and say that our team is processing the order"}. Do not promise a delivery date.`,
   };
 };

@@ -116,6 +116,7 @@ export const processOrderBackground = async (
     /* 4️⃣ DELETE INCOMPLETE ORDER */
 
     let deletedOrder = null;
+    let isSameDraft = false;
 
     // 1️⃣ Try deleting by sessionId first
     if (sessionId && typeof sessionId === "string") {
@@ -124,6 +125,7 @@ export const processOrderBackground = async (
       });
 
       if (deletedOrder) {
+        isSameDraft = true;
         console.log("🗑 Deleted incomplete order by sessionId");
       }
     }
@@ -139,7 +141,9 @@ export const processOrderBackground = async (
       }
     }
 
-    await draftBecameOrder(deletedOrder?.sessionId, orderId);
+    // A phone number alone does not prove whose order it is, so the Messenger
+    // customer is told about it only when it was made from their own draft.
+    await draftBecameOrder(deletedOrder?.sessionId, isSameDraft ? order._id : undefined);
 
     // Optional debug
     if (!deletedOrder) {
