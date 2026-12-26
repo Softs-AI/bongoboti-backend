@@ -13,6 +13,7 @@ export interface MessengerConnection {
   verifyToken: string;
   aiEnabled: boolean;
   shopFacts: string;
+  alertEmails: string[];
 }
 
 /** Null until the app id, the Page id, its token and the app secret are all saved. */
@@ -28,6 +29,7 @@ export const loadConnection = async (): Promise<MessengerConnection | null> => {
     verifyToken: saved.encryptedVerifyToken ? decryptSecret(saved.encryptedVerifyToken) : "",
     aiEnabled: Boolean(saved.aiEnabled),
     shopFacts: saved.shopFacts ?? "",
+    alertEmails: saved.alertEmails ?? [],
   };
 };
 
@@ -77,5 +79,6 @@ export const connectionStatus = async () => {
     verifyToken,
     aiEnabled: Boolean(saved?.aiEnabled),
     shopFacts: saved?.shopFacts ?? "",
+    alertEmails: saved?.alertEmails ?? [],
   };
 };

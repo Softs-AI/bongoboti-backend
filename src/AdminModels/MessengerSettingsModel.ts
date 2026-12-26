@@ -16,6 +16,8 @@ export interface MessengerSettingsDocument extends Document {
   aiEnabled: boolean;
   /** Delivery time, returns, payment, staff hours: what the AI may tell. */
   shopFacts: string;
+  /** Who gets an email when a customer needs a person or an order comes in. */
+  alertEmails: string[];
   updatedBy?: Types.ObjectId;
 }
 
@@ -31,6 +33,7 @@ const MessengerSettingsSchema = new Schema<MessengerSettingsDocument>(
     encryptedVerifyToken: { type: String },
     aiEnabled: { type: Boolean, default: false },
     shopFacts: { type: String, default: "" },
+    alertEmails: { type: [String], default: [] },
     updatedBy: { type: Schema.Types.ObjectId, ref: "Users" },
   },
   { timestamps: true },

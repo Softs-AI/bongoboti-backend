@@ -109,6 +109,21 @@ const send = async (c: PageAccess, psid: string, message: object): Promise<strin
   return String(data?.message_id ?? "");
 };
 
+/** The file goes along with the request, so it needs no public address. */
+export const sendFile = async (
+  c: PageAccess,
+  psid: string,
+  file: { type: "image" | "audio"; mimeType: string; name: string; data: Buffer },
+): Promise<string> => {
+  const form = new FormData();
+  form.append("recipient", JSON.stringify({ id: psid }));
+  form.append("messaging_type", "RESPONSE");
+  form.append("message", JSON.stringify({ attachment: { type: file.type, payload: {} }, metadata: OWN_METADATA }));
+  form.append("filedata", new Blob([new Uint8Array(file.data)], { type: file.mimeType }), file.name);
+  const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, form);
+  return String(data?.message_id ?? "");
+};
+
 export const sendText = (c: PageAccess, psid: string, text: string) => send(c, psid, { text });
 
 export const sendCards = (c: PageAccess, psid: string, cards: Card[]) =>

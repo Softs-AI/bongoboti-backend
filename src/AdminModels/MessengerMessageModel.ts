@@ -8,6 +8,8 @@ export interface MessengerMessageDocument extends Document {
   from: "customer" | "ai" | "admin" | "page";
   text: string;
   attachments: { type: string; url: string }[];
+  /** What the AI heard or saw in the attachments. */
+  heard?: string;
   /** Product cards, with the prices shown at the time. */
   products: { id: string; slug: string; name: string; price: number; discountPrice: number; mainImageUrl: string }[];
   adminName: string;
@@ -21,6 +23,7 @@ const MessengerMessageSchema = new Schema<MessengerMessageDocument>(
     mid: { type: String },
     from: { type: String, enum: ["customer", "ai", "admin", "page"], required: true },
     text: { type: String, default: "" },
+    heard: { type: String },
     // `type` is also Mongoose's own keyword, hence the nested form.
     attachments: { type: [{ _id: false, type: { type: String }, url: { type: String } }], default: [] },
     products: {

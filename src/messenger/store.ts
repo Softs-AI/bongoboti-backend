@@ -5,6 +5,9 @@ import { Attachment, IncomingEvent, REPLY_WINDOW_MS } from "./events";
 
 const HISTORY = 30;
 const PREVIEW_CHARS = 200;
+/** After staff write, the AI keeps out this long. Then it answers again, so nobody is left waiting. */
+const STAFF_PAUSE_MS = 60 * 60 * 1000;
+export const pauseEnd = () => new Date(Date.now() + STAFF_PAUSE_MS);
 const isDuplicate = (error: any) => error?.code === 11000;
 
 const preview = (text: string, attachments: Attachment[] = [], products: unknown[] = []) =>
@@ -37,7 +40,7 @@ export const storeEvent = async (event: IncomingEvent) => {
       {
         $set: {
           lastText: preview(text, attachments),
-          ...(from === "page" ? { aiOn: false, needsHuman: false, humanReason: "" } : {}),
+          ...(from === "page" ? { aiPausedUntil: pauseEnd(), needsHuman: false, humanReason: "" } : {}),
         },
         $max: {
           lastMessageAt: sentAt,
@@ -46,11 +49,11 @@ export const storeEvent = async (event: IncomingEvent) => {
         ...(from === "customer" ? { $inc: { unreadCount: 1 } } : {}),
       },
     );
-    return { conversationId, messageId: String(message._id), isNew: true, hasName: Boolean(conversation.name) };
+    return { conversationId, messageId: String(message._id), isNew: true, hasName: Boolean(conversation.name), pausedUntil: conversation.aiPausedUntil };
   } catch (error) {
     if (!isDuplicate(error)) throw error;
     const message = await MessengerMessage.findOne({ mid: event.mid }).select("_id").lean();
-    return { conversationId, messageId: String(message?._id ?? ""), isNew: false, hasName: true };
+    return { conversationId, messageId: String(message?._id ?? ""), isNew: false, hasName: true, pausedUntil: conversation.aiPausedUntil };
   }
 };
 
@@ -61,14 +64,15 @@ export const storeOutgoing = async (entry: {
   from: "ai" | "admin";
   text?: string;
   products?: Card[];
+  attachments?: Attachment[];
   adminName?: string;
 }) => {
-  const { conversationId, mid, from, text = "", products = [], adminName = "" } = entry;
+  const { conversationId, mid, from, text = "", products = [], attachments = [], adminName = "" } = entry;
   const sentAt = new Date();
-  await MessengerMessage.create({ conversationId, ...(mid ? { mid } : {}), from, text, products, adminName, sentAt });
+  await MessengerMessage.create({ conversationId, ...(mid ? { mid } : {}), from, text, products, attachments, adminName, sentAt });
   await MessengerConversation.updateOne(
     { _id: conversationId },
-    { $set: { lastText: preview(text, [], products) }, $max: { lastMessageAt: sentAt } },
+    { $set: { lastText: preview(text, attachments, products) }, $max: { lastMessageAt: sentAt } },
   );
 };
 
@@ -83,7 +87,7 @@ export const unansweredMessages = async (conversationId: string) => {
   })
     .sort({ sentAt: 1, _id: 1 })
     .lean();
-  return messages.map((m) => ({ id: String(m._id), text: m.text, attachments: m.attachments }));
+  return messages.map((m) => ({ id: String(m._id), text: m.text, attachments: m.attachments, heard: m.heard }));
 };
 
 export const markAnswered = async (conversationId: string, messageId: string) => {
@@ -99,10 +103,10 @@ export const aiRepliesLastHour = (conversationId: string) =>
     sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
   });
 
-/** The last messages as the model reads them. Shown products keep their ids, so "this one" can be followed. */
 const cardNote = (products: { id: string; slug: string; name: string }[]) =>
   products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug})`).join("; ");
 
+/** The last messages as the model reads them. Shown products keep their ids, so "this one" can be followed. */
 export const historyFor = async (conversationId: string) => {
   const messages = await MessengerMessage.find({ conversationId }).sort({ sentAt: -1, _id: -1 }).limit(HISTORY).lean();
   const mids = messages.map((m) => m.replyToMid).filter((mid): mid is string => Boolean(mid));
@@ -119,7 +123,7 @@ export const historyFor = async (conversationId: string) => {
       content: [
         replyNote(m.replyToMid),
         m.text.slice(0, 1000),
-        ...m.attachments.map((a) => `[${a.type}]`),
+        ...(m.heard ? [m.heard] : m.attachments.map((a) => `[${a.type}]`)),
         ...(m.products.length ? [`[cards shown: ${cardNote(m.products)}]`] : []),
       ]
         .filter(Boolean)

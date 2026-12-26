@@ -1,12 +1,15 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import {
   getConversation,
   getMessengerSettings,
   inboxRolesOnly,
+  keepUser,
   listConversations,
   markConversationRead,
   replyToConversation,
   saveMessengerSettings,
+  sendFileToConversation,
+  testAlertEmail,
   testMessengerSettings,
   updateConversation,
   validConversationId,
@@ -22,11 +25,20 @@ const one = [...staff, validConversationId];
 router.get("/conversations", staff, listConversations);
 router.get("/conversations/:id/messages", one, getConversation);
 router.post("/conversations/:id/reply", one, replyToConversation);
+router.post(
+  "/conversations/:id/file",
+  one,
+  keepUser,
+  // Meta takes pictures up to 8 MB.
+  express.raw({ type: ["image/jpeg", "image/png", "audio/wav"], limit: "8mb" }),
+  sendFileToConversation,
+);
 router.post("/conversations/:id/read", one, markConversationRead);
 router.patch("/conversations/:id", one, updateConversation);
 
 router.get("/settings", TokenVerify, SuperAdminVerify, getMessengerSettings);
 router.put("/settings", TokenVerify, SuperAdminVerify, saveMessengerSettings);
+router.post("/settings/test-email", TokenVerify, SuperAdminVerify, testAlertEmail);
 router.post("/settings/test", TokenVerify, SuperAdminVerify, testMessengerSettings);
 
 export default router;

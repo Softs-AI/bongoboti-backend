@@ -1,37 +1,21 @@
-import axios from "axios";
+import { sendMail } from "./sendMail";
 
 /**
- * Order confirmation email, sent through the SMTP microservice
- * (POST {SERVICE_URL}/send-email) from the Bongoboti Gmail account.
- * All settings are fixed here; only the Gmail app password is secret and
- * comes from .env / GitHub secrets as SMTP_PASS.
+ * Order confirmation email. How it is sent is in ./sendMail.
  */
 
-const SERVICE_URL = "https://smtp-server-lime-eight.vercel.app";
 const SITE_URL = "https://bongoboti.com";
 const IMAGE_BASE_URL = (
   process.env.PRODUCT_IMAGE_BASE_URL || ""
 ).replace(/\/+$/, "");
 const SUPPORT_PHONE = "01XXX-XXXXXX";
 
-const SMTP = {
-  host: "smtp.gmail.com",
-  port: 465,
-  secure: true,
-  // SMTP login account for the Bongoboti mailbox; set SMTP_USER in .env
-  user: String(process.env.SMTP_USER ?? "").trim(),
-};
-const MAIL_FROM = "Bongoboti <info@bongoboti.com>";
-const MAIL_REPLY_TO = "info@bongoboti.com";
-
 const BRAND = "#8a1538";
 const BRAND_DARK = "#6b1030";
 const CREAM = "#faf3f5";
 const BORDER = "#eddadf";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const esc = (value: unknown) =>
+export const esc = (value: unknown) =>
   String(value ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -314,44 +298,14 @@ export const buildOrderEmailText = (order: any) => {
  */
 export const sendOrderConfirmationEmail = async (order: any) => {
   const to = String(order?.email ?? "").trim().toLowerCase();
-  if (!to || !EMAIL_RE.test(to)) return false;
-
-  const pass = String(process.env.SMTP_PASS ?? "").trim();
-  if (!pass) {
-    console.error("Order email skipped: SMTP_PASS is not set");
-    return false;
-  }
-  if (!SMTP.user) {
-    console.error("Order email skipped: SMTP_USER is not set");
-    return false;
-  }
-
-  try {
-    const { data } = await axios.post(
-      `${SERVICE_URL}/send-email`,
-      {
-        smtp: { ...SMTP, pass },
-        to,
-        from: MAIL_FROM,
-        replyTo: MAIL_REPLY_TO,
-        subject: `Order confirmed: ${order.orderId} — Bongoboti`,
-        html: buildOrderEmailHtml(order),
-        text: buildOrderEmailText(order),
-      },
-      { timeout: 20_000 },
-    );
-    if (!data?.success) {
-      console.error("Order email not sent:", order.orderId, data?.error);
-      return false;
-    }
-    console.log("📧 Order email sent:", order.orderId);
-    return true;
-  } catch (error: any) {
-    console.error(
-      "Order email failed:",
-      order?.orderId,
-      error?.response?.data ?? error?.message,
-    );
-    return false;
-  }
+  if (!to) return false;
+  const problem = await sendMail({
+    to,
+    subject: `Order confirmed: ${order.orderId} — Bongoboti`,
+    html: buildOrderEmailHtml(order),
+    text: buildOrderEmailText(order),
+  });
+  if (problem) console.error("Order email not sent:", order.orderId, problem);
+  else console.log("📧 Order email sent:", order.orderId);
+  return !problem;
 };

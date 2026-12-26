@@ -35,11 +35,14 @@ export const receiveMessengerWebhook: RequestHandler = async (req, res) => {
       return res.sendStatus(400);
     }
     const events = readEvents(body).filter((event) => event.pageId === connection.pageId);
-    const toAnswer: ReplyJob[] = [];
+    const toAnswer: { job: ReplyJob; pausedUntil?: Date }[] = [];
     for (const event of events) {
       const stored = await storeEvent(event);
       if (event.kind === "customer" && connection.aiEnabled && stored.messageId) {
-        toAnswer.push({ conversationId: stored.conversationId, messageId: stored.messageId });
+        toAnswer.push({
+          job: { conversationId: stored.conversationId, messageId: stored.messageId },
+          pausedUntil: stored.pausedUntil,
+        });
       }
       if (event.kind === "customer" && stored.isNew && !stored.hasName) {
         // Not awaited: Meta wants its answer within 5 seconds.
@@ -52,7 +55,7 @@ export const receiveMessengerWebhook: RequestHandler = async (req, res) => {
     }
     if (events.length) pingInbox();
     // Last: when Redis is down everything is saved already, and Meta's next try queues it.
-    await Promise.all(toAnswer.map(queueReply));
+    await Promise.all(toAnswer.map(({ job, pausedUntil }) => queueReply(job, pausedUntil)));
     return res.sendStatus(200);
   } catch (error: any) {
     // Not a 200, so Meta delivers it again.

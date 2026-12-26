@@ -7,8 +7,12 @@ export interface MessengerConversationDocument extends Document {
   psid: string;
   name: string;
   aiOn: boolean;
+  /** Staff wrote themselves, so the AI keeps out until then. */
+  aiPausedUntil?: Date;
   needsHuman: boolean;
   humanReason: string;
+  /** When staff were last emailed about this customer. */
+  alertedAt?: Date;
   unreadCount: number;
   lastText: string;
   lastMessageAt: Date;
@@ -26,8 +30,10 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     psid: { type: String, required: true },
     name: { type: String, default: "" },
     aiOn: { type: Boolean, default: true },
+    aiPausedUntil: { type: Date },
     needsHuman: { type: Boolean, default: false },
     humanReason: { type: String, default: "" },
+    alertedAt: { type: Date },
     unreadCount: { type: Number, default: 0 },
     lastText: { type: String, default: "" },
     lastMessageAt: { type: Date, default: Date.now },

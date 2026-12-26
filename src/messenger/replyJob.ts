@@ -15,7 +15,9 @@ export interface ReplyJob {
 export interface ReplyDeps {
   /** For the Page and for this conversation. */
   isAiOn(conversationId: string): Promise<boolean>;
-  unanswered(conversationId: string): Promise<{ id: string; text: string; attachments: Attachment[] }[]>;
+  unanswered(conversationId: string): Promise<{ id: string; text: string; attachments: Attachment[]; heard?: string }[]>;
+  /** Puts photos and voice messages into words. Returns the kind of a file that could not be read. */
+  readFiles(messages: { id: string; attachments: Attachment[]; heard?: string }[]): Promise<string | undefined>;
   aiRepliesLastHour(conversationId: string): Promise<number>;
   think(conversationId: string): Promise<AgentReply>;
   typing(conversationId: string): Promise<void>;
@@ -23,11 +25,11 @@ export interface ReplyDeps {
   sendText(conversationId: string, text: string): Promise<void>;
   sendCards(conversationId: string, cards: Card[]): Promise<void>;
   markAnswered(conversationId: string, messageId: string): Promise<void>;
-  /** Turns AI off here and tells the admins. */
-  handover(conversationId: string, reason: string): Promise<void>;
+  /** Tells the admins. False when they knew already. The AI stays on. */
+  handover(conversationId: string, reason: string): Promise<boolean>;
 }
 
-/** Answers the customer once, or passes the conversation to a person. */
+/** Answers the customer once, or tells them that a person will. */
 export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promise<"sent" | "skipped" | "handover"> => {
   const { conversationId, messageId } = job;
 
@@ -39,10 +41,11 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   };
 
   let written = "";
-  const handOver = async (reason: string) => {
+  const handOver = async (reason: string, sayItOnce = false) => {
     // The admin first: the customer's message may fail to go out.
-    await deps.handover(conversationId, reason);
+    const isNews = await deps.handover(conversationId, reason);
     await deps.markAnswered(conversationId, messageId);
+    if (sayItOnce && !isNews) return "handover" as const;
     const latin = /[a-z]/i.test(written) && !/[\u0980-\u09ff]/.test(written);
     await deps.sendText(conversationId, latin ? HANDOVER_TEXT_LATIN : HANDOVER_TEXT).catch(() => undefined);
     return "handover" as const;
@@ -51,17 +54,18 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   const messages = await waiting();
   if (!messages) return "skipped";
   written = messages.map((m) => m.text).join(" ");
-  const file = messages.flatMap((m) => m.attachments).find((a) => a.type !== "sticker");
-  if (file) return handOver(`The customer sent an attachment (${file.type})`);
-  if (messages.every((m) => !m.text.trim())) {
+  const hasFile = messages.some((m) => m.attachments.some((a) => a.type !== "sticker"));
+  if (!hasFile && messages.every((m) => !m.text.trim())) {
     await deps.markAnswered(conversationId, messageId);
     return "skipped";
   }
   if ((await deps.aiRepliesLastHour(conversationId)) >= MAX_REPLIES_PER_HOUR) {
-    return handOver("Too many AI replies in one hour");
+    return handOver("Too many AI replies in one hour", true);
   }
 
   await deps.typing(conversationId);
+  const unread = hasFile ? await deps.readFiles(messages) : undefined;
+  if (unread) return (await waiting()) ? handOver(`The customer sent a file the AI could not read (${unread})`) : "skipped";
   const reply = await deps.think(conversationId).catch((error: any): AgentReply => {
     console.error(`messenger: AI failed (${error?.name ?? "Error"} ${error?.status ?? ""})`);
     return { text: "", cards: [], handover: "The AI did not answer" };

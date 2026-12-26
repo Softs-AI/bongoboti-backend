@@ -82,12 +82,14 @@ export const getIncompleteOrders: RequestHandler = async (req, res) => {
       name,
       phoneNumber,
       status,
+      source,
       page = 1,
       size = 10,
     } = req.query as {
       name?: string;
       phoneNumber?: string;
       status?: string;
+      source?: string;
       page?: any;
       size?: any;
     };
@@ -106,6 +108,11 @@ export const getIncompleteOrders: RequestHandler = async (req, res) => {
     if (status) {
       filters.status = status;
     }
+
+    // Only the Messenger AI's drafts have an id that starts like this.
+    const fromMessenger = new RegExp(`^${DRAFT_PREFIX}`);
+    if (source === "messenger") filters.sessionId = fromMessenger;
+    if (source === "website") filters.sessionId = { $not: fromMessenger };
 
     const skip = (Number(page) - 1) * Number(size);
 

@@ -16,7 +16,8 @@ const setup = (patch: Partial<ReplyDeps> = {}) => {
     sendText: async (_c, text) => { log.texts.push(text); },
     sendCards: async () => { log.cards++; },
     markAnswered: async (_c, id) => { log.saved.push(id); },
-    handover: async (_c, reason) => { log.handovers.push(reason); },
+    handover: async (_c, reason) => { log.handovers.push(reason); return true; },
+    readFiles: async () => undefined,
     ...patch,
   };
   return { deps, log };
@@ -56,10 +57,22 @@ test("a reply is dropped when a message arrives or staff take over meanwhile", a
   }
 });
 
-test("photos, limits, failures and empty replies go to a person", async () => {
+test("a photo or voice message that was read gets an answer", async () => {
+  const { deps, log } = setup({ unanswered: async () => [{ id: "m1", text: "", attachments: [{ type: "audio", url: "u" }] }] });
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual([log.texts, log.handovers], [["hello"], []]);
+});
+
+test("the hourly limit is told to the customer only once", async () => {
+  const { deps, log } = setup({ aiRepliesLastHour: async () => 30, handover: async () => false });
+  await answerConversation(job, deps);
+  assert.deepEqual(log.texts, []);
+});
+
+test("unreadable files, limits, failures and empty replies go to a person", async () => {
   const cases: { patch: Partial<ReplyDeps>; text?: string }[] = [
     // The question often comes right after the photo.
-    { text: HANDOVER_TEXT, patch: { unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "image", url: "u" }] }, { id: "m1", text: "দাম কত?", attachments: [] }] } },
+    { text: HANDOVER_TEXT, patch: { readFiles: async () => "video", unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "video", url: "u" }] }, { id: "m1", text: "দাম কত?", attachments: [] }] } },
     { patch: { aiRepliesLastHour: async () => 30 } },
     { patch: { think: async () => { throw new Error("down"); } } },
     { patch: { think: async () => ({ text: " ", cards: [] }) } },
@@ -96,7 +109,7 @@ const tools = {
   saveDraft: async () => ({ content: "saved" }),
   tellTeam: async () => undefined,
 };
-const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", history: [{ role: "user" as const, content: "hi" }], tools };
+const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", askedTeam: "", history: [{ role: "user" as const, content: "hi" }], tools };
 
 test("the agent uses tools, returns cards and sends Gemini's signature back", async () => {
   const { client, seen } = clientOf(
@@ -116,6 +129,14 @@ test("the agent uses tools, returns cards and sends Gemini's signature back", as
 test("asking for a person ends the run with the reason", async () => {
   const { client } = clientOf({ content: null, tool_calls: [callOf("request_human", { reason: "refund" })] });
   assert.equal((await runAgent({ ...base, client })).handover, "refund");
+});
+
+test("the AI knows that the team was called already", async () => {
+  const { client, seen } = clientOf({ content: "ok" }, { content: "ok" });
+  await runAgent({ ...base, client });
+  assert.match(seen[0].messages[0].content, /has not been called/);
+  await runAgent({ ...base, client, askedTeam: "wants a refund" });
+  assert.match(seen[1].messages[0].content, /already knows .*"wants a refund"/);
 });
 
 test("a question for the team does not stop the AI", async () => {

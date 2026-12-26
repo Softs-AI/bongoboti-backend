@@ -2,14 +2,16 @@ import { Queue, Worker } from "bullmq";
 import { customSocketIo } from "..";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import { getGeminiClient } from "../assistant/geminiClient";
-import { loadGeminiModel } from "../assistant/geminiKey";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { Card, getProductDetails, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
 import { getAttributes } from "../Utils/attributeStore";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { runAgent } from "./agent";
-import { sendCards, sendText, sendTyping, splitText } from "./metaApi";
+import { emailStaff } from "./alerts";
+import { readAttachments } from "./files";
+import { sendCards, sendFile, sendText, sendTyping, splitText } from "./metaApi";
+import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
 import { orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { loadConnection } from "./settings";
@@ -17,15 +19,29 @@ import { aiRepliesLastHour, historyFor, markAnswered, storeOutgoing, unansweredM
 
 const QUEUE = "messenger-replies";
 /** Customers often send one thought as several messages. */
-const WAIT_MS = 4000;
+const WAIT_MS = 2500;
+/** Staff are not emailed about the same customer more often than this. */
+const ALERT_AGAIN_MS = 60 * 60 * 1000;
 
 const queue = new Queue(QUEUE, {
   connection: bullRedisConnection,
   defaultJobOptions: { attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
 });
 
-export const queueReply = async (job: ReplyJob): Promise<void> => {
-  await withTimeout(queue.add("reply", job, { jobId: job.messageId, delay: WAIT_MS }), "Redis is not reachable");
+/** While staff are writing themselves, the job waits: they may have answered by then. */
+export const queueReply = async (job: ReplyJob, pausedUntil?: Date): Promise<void> => {
+  const delay = Math.max(WAIT_MS, Number(pausedUntil ?? 0) - Date.now() + 1000);
+  await withTimeout(queue.add("reply", job, { jobId: job.messageId, delay }), "Redis is not reachable");
+};
+
+/** For when AI is turned on again: the customer may be waiting already. */
+export const answerWaiting = async (conversationId: string): Promise<void> => {
+  const waiting = await unansweredMessages(conversationId);
+  const last = waiting[waiting.length - 1];
+  if (!last) return;
+  const job: ReplyJob = { conversationId, messageId: last.id };
+  // An id of its own: the message's first job may still be on record.
+  await withTimeout(queue.add("reply", job, { jobId: `${last.id}-${Date.now()}` }), "Redis is not reachable");
 };
 
 /** The socket has no login, so it says only that something changed. */
@@ -62,8 +78,26 @@ export const sendAndStoreText = async (
   pingInbox();
 };
 
-const notify = (conversationId: string, type: "messenger_needs_human" | "messenger_order_draft", title: string, message: string) =>
-  createAdminNotification({
+export const sendAndStoreFile = async (
+  conversationId: string,
+  file: Parameters<typeof sendFile>[2],
+  storageKey: string,
+  adminName: string,
+) => {
+  const { connection, conversation } = await target(conversationId);
+  const mid = await sendFile(connection, conversation.psid, file);
+  await storeOutgoing({ conversationId, mid, from: "admin", adminName, attachments: [{ type: file.type, url: storageKey }] });
+  pingInbox();
+};
+
+/** In the admin panel, and by email to the addresses in the settings. */
+const notify = async (conversationId: string, type: "messenger_needs_human" | "messenger_order_draft", title: string, message: string) => {
+  const connection = await loadConnection();
+  // Not awaited: the customer's answer must not wait for a mail server.
+  if (connection?.alertEmails.length) {
+    void emailStaff(connection.alertEmails, title, message, conversationLink(conversationId)).catch(() => undefined);
+  }
+  await createAdminNotification({
     type,
     severity: type === "messenger_needs_human" ? "warning" : "info",
     title,
@@ -72,6 +106,26 @@ const notify = (conversationId: string, type: "messenger_needs_human" | "messeng
     entityId: conversationId,
     link: conversationLink(conversationId),
   });
+};
+
+/**
+ * Marks the customer as needing a person. The AI goes on answering: often
+ * nobody is there to take over. Returns false when staff knew already.
+ */
+const callTeam = async (conversationId: string, title: string, reason: string): Promise<boolean> => {
+  const now = new Date();
+  const flagged = await MessengerConversation.findOneAndUpdate(
+    {
+      _id: conversationId,
+      $or: [{ needsHuman: false }, { alertedAt: null }, { alertedAt: { $lt: new Date(now.getTime() - ALERT_AGAIN_MS) } }],
+    },
+    { $set: { needsHuman: true, humanReason: reason, alertedAt: now } },
+  ).lean();
+  if (flagged) await notify(conversationId, "messenger_needs_human", title, `${flagged.name || "Messenger customer"}: ${reason}`);
+  else await MessengerConversation.updateOne({ _id: conversationId }, { $set: { humanReason: reason } });
+  pingInbox();
+  return Boolean(flagged);
+};
 
 const MAX_VALUES = 25;
 
@@ -87,11 +141,14 @@ const deps: ReplyDeps = {
   async isAiOn(conversationId) {
     const [connection, conversation] = await Promise.all([
       loadConnection(),
-      MessengerConversation.findById(conversationId).select("aiOn").lean(),
+      MessengerConversation.findById(conversationId).select("aiOn aiPausedUntil").lean(),
     ]);
-    return Boolean(connection?.aiEnabled && conversation?.aiOn);
+    return Boolean(
+      connection?.aiEnabled && conversation?.aiOn && Number(conversation.aiPausedUntil ?? 0) <= Date.now(),
+    );
   },
   unanswered: unansweredMessages,
+  readFiles: readAttachments,
   aiRepliesLastHour: async (id) => aiRepliesLastHour(id),
   markAnswered,
   async typing(id) {
@@ -106,10 +163,9 @@ const deps: ReplyDeps = {
     pingInbox();
   },
   async think(conversationId) {
-    const [{ connection }, client, model, history, orderState, catalogue] = await Promise.all([
+    const [{ connection, conversation }, client, history, orderState, catalogue] = await Promise.all([
       target(conversationId),
-      getGeminiClient(),
-      loadGeminiModel(),
+      getGeminiClient(undefined, { backups: FAST_MODELS, timeoutMs: REPLY_TIMEOUT_MS }),
       historyFor(conversationId),
       orderStateFor(conversationId),
       catalogueOverview(),
@@ -118,25 +174,24 @@ const deps: ReplyDeps = {
     const known = new Map<string, Card>();
     return runAgent({
       client,
-      model,
+      model: FAST_MODELS[0],
       history,
       shopFacts: connection.shopFacts,
       orderState,
       catalogue,
+      askedTeam: conversation.needsHuman ? conversation.humanReason : "",
       tools: {
         search: (query) => searchOrBrowse(query, known),
         details: (slug) => getProductDetails(slug, known),
         show: (ids) => pickShown(ids, known),
         quote: quoteOrder,
         async tellTeam(question) {
-          await MessengerConversation.updateOne({ _id: conversationId }, { $set: { needsHuman: true, humanReason: question } });
-          await notify(conversationId, "messenger_needs_human", "A Messenger customer has a question", question);
-          pingInbox();
+          await callTeam(conversationId, "A Messenger customer has a question", question);
         },
         async saveDraft(input) {
           const { created, draft, ...outcome } = await saveDraft(conversationId, input);
           if (created && draft) {
-            await notify(conversationId, "messenger_order_draft", "New Messenger order draft", `${draft.name} wants to order. Check the draft and confirm it.`);
+            await notify(conversationId, "messenger_order_draft", "New Messenger order draft", `${draft.name} (${draft.phoneNumber}) wants to order. Check the draft and confirm it.`);
           }
           pingInbox();
           return outcome;
@@ -145,11 +200,7 @@ const deps: ReplyDeps = {
     });
   },
   async handover(conversationId, reason) {
-    const conversation = await MessengerConversation.findByIdAndUpdate(conversationId, {
-      $set: { aiOn: false, needsHuman: true, humanReason: reason },
-    }).lean();
-    await notify(conversationId, "messenger_needs_human", "A Messenger customer needs a person", `${conversation?.name || "Messenger customer"}: ${reason}`);
-    pingInbox();
+    return callTeam(conversationId, "A Messenger customer needs a person", reason);
   },
 };
 

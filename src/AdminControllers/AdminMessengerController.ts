@@ -1,20 +1,34 @@
+import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { randomUUID } from "crypto";
 import { RequestHandler } from "express";
 import mongoose from "mongoose";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
+import { S3_BUCKET } from "../Config";
+import { emailStaff } from "../messenger/alerts";
 import { canReply } from "../messenger/events";
+import { mimeTypeOf } from "../messenger/files";
 import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
-import { pingInbox, sendAndStoreText } from "../messenger/queue";
+import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
 import { connectionStatus, loadConnection, loadVerifyToken, MessengerConnection, saveConnection } from "../messenger/settings";
+import { pauseEnd } from "../messenger/store";
+import { s3Config } from "../Utils/AWSOptions";
+import { isEmail } from "../Utils/sendMail";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 import { attachLabels } from "../Utils/productAttributes";
 
 const PAGE_SIZE = 30;
 const MESSAGES_PAGE = 50;
 const MAX_REPLY = 1900;
+const MAX_ALERT_EMAILS = 5;
+const SENDABLE = {
+  "image/jpeg": { type: "image", extension: "jpg" },
+  "image/png": { type: "image", extension: "png" },
+  "audio/wav": { type: "audio", extension: "wav" },
+} as const;
 /** The roles that can open Orders in the admin menu. */
 const INBOX_ROLES = ["super-admin", "admin", "manager", "biller"];
 
@@ -103,26 +117,56 @@ export const getConversation: RequestHandler = async (req, res) => {
   }
 };
 
+const sendAsStaff = async (res: any, id: string, send: () => Promise<void>) => {
+  const conversation = await MessengerConversation.findById(id).lean();
+  if (!conversation) return fail(res, 404, "Conversation not found");
+  if (!canReply(conversation.lastCustomerMessageAt, new Date())) {
+    return fail(res, 409, "24 hours have passed since the customer's last message. You can reply when they write again.");
+  }
+  // Before sending, so an AI answer in the making is dropped.
+  await MessengerConversation.updateOne({ _id: id }, { $set: { aiPausedUntil: pauseEnd() } });
+  await send();
+  await MessengerConversation.updateOne(
+    { _id: id },
+    { $set: { needsHuman: false, humanReason: "", unreadCount: 0 }, $max: { answeredUpTo: new Date() } },
+  );
+  pingInbox();
+  return res.json({ success: true });
+};
+
+/** The file is the whole body. `keepUser` saved who sends it. */
+export const sendFileToConversation: RequestHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const mimeType = mimeTypeOf(data);
+    if (!(mimeType in SENDABLE)) return fail(res, 400, "Only photos and voice messages can be sent.");
+    const { type, extension } = SENDABLE[mimeType as keyof typeof SENDABLE];
+    const name = `messenger-${randomUUID()}.${extension}`;
+    return await sendAsStaff(res, id, async () => {
+      const Key = `others/${name}`;
+      await s3Config.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key, Body: data, ContentType: mimeType }));
+      await sendAndStoreFile(id, { type, mimeType, name, data }, Key, res.locals.user?.name ?? "");
+    });
+  } catch (error) {
+    pingInbox();
+    return failed(res, "send file", error);
+  }
+};
+
+/** The raw body parser replaces `req.body`, where the checks put the user. */
+export const keepUser: RequestHandler = (req, res, next) => {
+  res.locals.user = req.body?.user;
+  next();
+};
+
 export const replyToConversation: RequestHandler = async (req, res) => {
   try {
     const { id } = req.params;
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text) return fail(res, 400, "Write a message first.");
     if (text.length > MAX_REPLY) return fail(res, 400, `A message can have at most ${MAX_REPLY} characters.`);
-    const conversation = await MessengerConversation.findById(id).lean();
-    if (!conversation) return fail(res, 404, "Conversation not found");
-    if (!canReply(conversation.lastCustomerMessageAt, new Date())) {
-      return fail(res, 409, "24 hours have passed since the customer's last message. You can reply when they write again.");
-    }
-    // Before sending, so an AI answer in the making is dropped.
-    await MessengerConversation.updateOne({ _id: id }, { $set: { aiOn: false } });
-    await sendAndStoreText(id, text, { from: "admin", adminName: req.body.user?.name ?? "" });
-    await MessengerConversation.updateOne(
-      { _id: id },
-      { $set: { needsHuman: false, humanReason: "", unreadCount: 0 }, $max: { answeredUpTo: new Date() } },
-    );
-    pingInbox();
-    return res.json({ success: true });
+    return await sendAsStaff(res, id, () => sendAndStoreText(id, text, { from: "admin", adminName: req.body.user?.name ?? "" }));
   } catch (error) {
     pingInbox();
     return failed(res, "reply", error);
@@ -131,14 +175,17 @@ export const replyToConversation: RequestHandler = async (req, res) => {
 
 export const updateConversation: RequestHandler = async (req, res) => {
   try {
-    const { aiOn } = req.body ?? {};
-    if (typeof aiOn !== "boolean") return fail(res, 400, "aiOn must be true or false");
+    const { aiOn, needsHuman } = req.body ?? {};
+    if (typeof aiOn !== "boolean" && needsHuman !== false) return fail(res, 400, "Nothing to change");
     const conversation = await MessengerConversation.findByIdAndUpdate(req.params.id, {
-      $set: { aiOn, ...(aiOn ? { needsHuman: false, humanReason: "" } : {}) },
-      // AI starts with the next message, not with ones staff have already seen.
-      ...(aiOn ? { $max: { answeredUpTo: new Date() } } : {}),
+      $set: {
+        ...(typeof aiOn === "boolean" ? { aiOn } : {}),
+        ...(needsHuman === false ? { needsHuman: false, humanReason: "" } : {}),
+      },
+      ...(aiOn ? { $unset: { aiPausedUntil: "" } } : {}),
     }).lean();
     if (!conversation) return fail(res, 404, "Conversation not found");
+    if (aiOn) await answerWaiting(req.params.id).catch(() => undefined);
     pingInbox();
     return res.json({ success: true });
   } catch (error) {
@@ -227,6 +274,13 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
       Object.assign(patch, next, { pageName: checked.pageName });
     }
     if (typeof body?.shopFacts === "string") patch.shopFacts = body.shopFacts.trim().slice(0, 5000);
+    if (Array.isArray(body?.alertEmails)) {
+      const emails = [...new Set(body.alertEmails.map((e: unknown) => String(e).trim().toLowerCase()).filter(Boolean))] as string[];
+      const wrong = emails.find((e) => !isEmail(e));
+      if (wrong) return fail(res, 400, `"${wrong.slice(0, 100)}" is not an email address.`);
+      if (emails.length > MAX_ALERT_EMAILS) return fail(res, 400, `At most ${MAX_ALERT_EMAILS} email addresses.`);
+      patch.alertEmails = emails;
+    }
     let notice: string | undefined;
     if (typeof body?.aiEnabled === "boolean") {
       if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Dalal Chat page first.");
@@ -246,6 +300,22 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
     return await sendSettings(res, notice);
   } catch (error) {
     return failed(res, "save settings", error);
+  }
+};
+
+export const testAlertEmail: RequestHandler = async (_req, res) => {
+  try {
+    const { alertEmails } = await connectionStatus();
+    if (!alertEmails.length) return fail(res, 400, "Save an email address first.");
+    const problem = await emailStaff(
+      alertEmails,
+      "Test email from Messenger",
+      "Emails like this one come when a customer needs a person, or when the AI saves an order.",
+      "/messenger",
+    );
+    return problem ? fail(res, 502, `The email was not sent: ${problem}`) : res.json({ success: true });
+  } catch (error) {
+    return failed(res, "test email", error);
   }
 };
 

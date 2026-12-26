@@ -69,12 +69,21 @@ const busyUntil = new Map<string, number>();
 const isBusy = (model: string) => (busyUntil.get(model) ?? 0) > Date.now();
 
 /** The wanted model and its backups, the ones known to be overloaded last. */
-const modelOrder = (wanted: string) => {
-  const models = [wanted, ...BACKUP_MODELS.filter((m) => m !== wanted)];
+const modelOrder = (wanted: string, backups: string[]) => {
+  const models = [wanted, ...backups.filter((m) => m !== wanted)];
   return [...models.filter((m) => !isBusy(m)), ...models.filter(isBusy)];
 };
 
-export const createGeminiClient = (apiKey: string, userId?: string): OpenAiLike => ({
+interface ClientOptions {
+  backups?: string[];
+  timeoutMs?: number;
+}
+
+export const createGeminiClient = (
+  apiKey: string,
+  userId?: string,
+  { backups = BACKUP_MODELS, timeoutMs = TIMEOUT_MS }: ClientOptions = {},
+): OpenAiLike => ({
   chat: {
     completions: {
       async create(args: any) {
@@ -85,7 +94,7 @@ export const createGeminiClient = (apiKey: string, userId?: string): OpenAiLike 
         for (let round = 1; round <= ROUNDS; round++) {
           if (round > 1 && !overloaded) break;
           if (round > 1) await new Promise((resolve) => setTimeout(resolve, ROUND_WAIT_MS));
-          for (const model of modelOrder(args.model)) {
+          for (const model of modelOrder(args.model, backups)) {
             if (outOfQuota.has(model)) continue;
             if (failure && Date.now() - startedAt > GIVE_UP_AFTER_MS) throw failure;
             const callAt = Date.now();
@@ -93,7 +102,7 @@ export const createGeminiClient = (apiKey: string, userId?: string): OpenAiLike 
               const { data } = await axios.post(
                 `${GEMINI_URL}/chat/completions`,
                 { ...args, model },
-                { timeout: TIMEOUT_MS, headers: authHeaders(apiKey) },
+                { timeout: timeoutMs, headers: authHeaders(apiKey) },
               );
               busyUntil.delete(model);
               noteAnswer(apiKey, model);
@@ -233,7 +242,54 @@ export const findBackupModel = async (apiKey: string, wanted: string): Promise<s
 };
 
 /** The client for the shop's key, or null when none is set. */
-export const getGeminiClient = async (userId?: string): Promise<OpenAiLike | null> => {
+export const getGeminiClient = async (userId?: string, options?: ClientOptions): Promise<OpenAiLike | null> => {
   const apiKey = await loadGeminiKey();
-  return apiKey ? createGeminiClient(apiKey, userId) : null;
+  return apiKey ? createGeminiClient(apiKey, userId, options) : null;
+};
+
+/** Puts a picture or a recording into words. Throws a GeminiError when no model could. */
+export const readFileWithGemini = async (
+  file: { mimeType: string; data: Buffer },
+  instruction: string,
+  models: string[],
+  timeoutMs: number,
+): Promise<string> => {
+  const apiKey = await loadGeminiKey();
+  let failure = new GeminiError();
+  if (!apiKey) throw failure;
+  for (const model of models) {
+    const startedAt = Date.now();
+    try {
+      const { data } = await axios.post(
+        `${GEMINI_API}/models/${model}:generateContent`,
+        {
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: instruction },
+                { inline_data: { mime_type: file.mimeType, data: file.data.toString("base64") } },
+              ],
+            },
+          ],
+        },
+        { timeout: timeoutMs, headers: { "x-goog-api-key": apiKey } },
+      );
+      const used = data?.usageMetadata;
+      recordUsage({
+        kind: "chat",
+        model,
+        startedAt,
+        usage: { prompt_tokens: used?.promptTokenCount, total_tokens: used?.totalTokenCount },
+      });
+      const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
+      const text = parts.filter((p) => !p?.thought).map((p) => p?.text ?? "").join("").trim();
+      if (text) return text;
+    } catch (error) {
+      failure = toGeminiError(error);
+      recordUsage({ kind: "chat", model, startedAt, failure });
+      console.error(`messenger: ${model} could not read a file status=${failure.status ?? "none"}`);
+    }
+  }
+  throw failure;
 };
