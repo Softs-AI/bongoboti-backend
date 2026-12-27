@@ -51,6 +51,7 @@ const incompleteOrderSchema = new mongoose.Schema(
       status: { type: String },
       reason: { type: String },
       attempts: { type: Number },
+      auto: { type: Boolean },
       fingerprint: { type: String },
       at: { type: Date },
     },

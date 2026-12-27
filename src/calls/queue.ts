@@ -1,4 +1,5 @@
-import { Queue, Worker } from "bullmq";
+import { Worker } from "bullmq";
+import AdminNotification from "../AdminModels/AdminNotificationModel";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import "../Models/ProductsModel";
@@ -7,44 +8,16 @@ import { DRAFT_PREFIX, settleTotal } from "../messenger/orderDraft";
 import { alertEmails, callTeam, conversationLink, isAiOn, pingInbox, sendAndStoreText } from "../messenger/queue";
 import { historyFor } from "../messenger/store";
 import { createAdminNotification } from "../Utils/AdminNotifications";
-import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { CallEngineError, placeCall } from "./engine";
 import { makeOrder } from "./makeOrder";
-import { recordOrderCall } from "./orderCalls";
+import { callAboutPlacedOrder, recordOrderCall } from "./orderCalls";
+import { addJob, autoCallLimit, CallJob, LIMIT_REACHED, QUEUE, startOfToday } from "./plan";
 import { ACTIVE_STATUSES, fingerprintOf, isMissed, mayConfirmInChat, spokenItems, waitForHours, whyNotCall } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
-const QUEUE = "confirmation-calls";
-/** The customer often corrects something right after the order is saved. */
-const SETTLE_MS = 90 * 1000;
 /** The customer is not asked about the address more often than this. */
 const ASK_AGAIN_MS = 6 * 60 * 60 * 1000;
-/** The same number is not called for another order within this time: anybody can type any number. */
-const SAME_NUMBER_MS = 12 * 60 * 60 * 1000;
-
-const queue = new Queue(QUEUE, {
-  connection: bullRedisConnection,
-  defaultJobOptions: { attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
-});
-
-interface CallJob {
-  sessionId: string;
-  /** The draft's last change when this was planned; a later change plans its own. */
-  updatedAt: number;
-}
-
-/** Plans the call for a draft that was just saved. Returns whether one is planned. */
-export const planCall = async (sessionId: string): Promise<boolean> => {
-  const settings = await callSettings();
-  if (!settings.enabled || !settings.connected) return false;
-  const draft: any = await IncompleteOrders.findOne({ sessionId }).lean();
-  if (!draft || whyNotCall(draft, false)) return false;
-  const job: CallJob = { sessionId, updatedAt: Number(draft.updatedAt) };
-  await withTimeout(queue.add("call", job, { delay: SETTLE_MS }), "Redis is not reachable");
-  return true;
-};
-
 const failed = async (draft: any, reason: string) => {
   await IncompleteOrders.updateOne(
     { _id: draft._id },
@@ -145,12 +118,8 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   const reason = whyNotCall(draft, byStaff);
   if (reason) return reason;
   if (!byStaff) {
-    const other = await IncompleteOrders.exists({
-      _id: { $ne: draft._id },
-      phoneNumber: draft.phoneNumber,
-      "confirmationCall.at": { $gt: new Date(Date.now() - SAME_NUMBER_MS) },
-    });
-    if (other) return "This number was called about another order just now.";
+    const limit = await autoCallLimit(draft._id, draft.phoneNumber, (await callSettings()).dailyLimit);
+    if (limit) return limit;
   }
   const [settings, engineKey, geminiKey] = await Promise.all([callSettings(), loadEngineKey(), loadGeminiKey()]);
   if (!settings.connected || !engineKey) return "The call engine is not connected.";
@@ -162,7 +131,7 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   // Claims the draft, so two workers or two clicks cannot both call.
   const claimed = await IncompleteOrders.findOneAndUpdate(
     { _id: draft._id, ...(before?.ref ? { "confirmationCall.ref": before.ref } : { "confirmationCall.ref": { $exists: false } }) },
-    { $set: { confirmationCall: { ref, status: "STARTING", attempts, fingerprint: fingerprintOf(draft), at: new Date() } } },
+    { $set: { confirmationCall: { ref, status: "STARTING", attempts, auto: !byStaff, fingerprint: fingerprintOf(draft), at: new Date() } } },
     { timestamps: false },
   );
   if (!claimed) return "A call to this customer is on its way already.";
@@ -187,17 +156,35 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   }
 };
 
-const runJob = async ({ sessionId, updatedAt }: CallJob) => {
+/** Once a day: the orders after the limit wait for staff. */
+const tellLimit = async (limit: number) => {
+  const title = "Automatic calls stopped for today";
+  if (await AdminNotification.exists({ title, createdAt: { $gte: startOfToday() } })) return;
+  await createAdminNotification({
+    type: "confirmation_call",
+    severity: "warning",
+    title,
+    message: `The limit of ${limit} calls a day is reached. New orders are not called until tomorrow; call them yourself, or raise the limit on the Calls page.`,
+    entityType: "order",
+    link: "/calls",
+  });
+};
+
+const runJob = async (job: CallJob) => {
   const settings = await callSettings();
-  if (!settings.enabled) return;
-  const draft: any = await IncompleteOrders.findOne({ sessionId }).select("updatedAt").lean();
-  if (!draft || Number(draft.updatedAt) > updatedAt) return;
+  const isOrder = "orderId" in job;
+  if (!(isOrder ? settings.websiteEnabled : settings.enabled)) return;
+  if (!isOrder) {
+    const draft: any = await IncompleteOrders.findOne({ sessionId: job.sessionId }).select("updatedAt").lean();
+    if (!draft || Number(draft.updatedAt) > job.updatedAt) return;
+  }
   const wait = waitForHours(Date.now(), settings.fromHour, settings.toHour);
   if (wait > 0) {
-    await queue.add("call", { sessionId, updatedAt }, { delay: wait + 1000 });
+    await addJob(job, wait + 1000);
     return;
   }
-  await callAbout({ sessionId }, false);
+  const problem = isOrder ? await callAboutPlacedOrder(job.orderId, false) : await callAbout({ sessionId: job.sessionId }, false);
+  if (problem === LIMIT_REACHED) await tellLimit(settings.dailyLimit);
 };
 
 /** The customer has said yes: makes the order and tells staff, in one email. Returns the order's number, or null. */

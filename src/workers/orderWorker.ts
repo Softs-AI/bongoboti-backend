@@ -1,4 +1,5 @@
 // import { Worker } from "bullmq";
+import { planOrderCall } from "../calls/plan";
 import { draftBecameOrder } from "../messenger/orderDraft";
 import mongoose from "mongoose";
 // import { bullRedisConnection } from "./redisConnection";
@@ -144,6 +145,9 @@ export const processOrderBackground = async (
     // A phone number alone does not prove whose order it is, so the Messenger
     // customer is told about it only when it was made from their own draft.
     await draftBecameOrder(deletedOrder?.sessionId, isSameDraft ? order._id : undefined);
+
+    // Not awaited: the customer is waiting for the checkout.
+    void planOrderCall(order);
 
     // Optional debug
     if (!deletedOrder) {

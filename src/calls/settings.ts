@@ -18,6 +18,10 @@ export const callSettings = async () => {
     voice: s?.voice ?? ("FEMALE" as const),
     fromHour: s?.fromHour ?? 10,
     toHour: s?.toHour ?? 21,
+    websiteEnabled: Boolean(s?.websiteEnabled),
+    waitSeconds: s?.waitSeconds ?? 90,
+    retries: s?.retries ?? 0,
+    dailyLimit: s?.dailyLimit ?? 100,
   };
 };
 export type CallSettingsView = Awaited<ReturnType<typeof callSettings>>;
@@ -33,7 +37,7 @@ export const loadWebhookSecret = async (): Promise<string> => {
 };
 
 export const saveCallSettings = async (
-  patch: Partial<Pick<CallSettingsView, "enabled" | "accountName" | "shopName" | "deliveryNote" | "voice" | "fromHour" | "toHour">> & {
+  patch: Partial<Pick<CallSettingsView, "enabled" | "websiteEnabled" | "waitSeconds" | "retries" | "dailyLimit" | "accountName" | "shopName" | "deliveryNote" | "voice" | "fromHour" | "toHour">> & {
     apiKey?: string;
     webhookSecret?: string;
   },

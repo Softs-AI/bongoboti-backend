@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { isFromEngine } from "../calls/engine";
+import { summarize } from "../calls/recent";
 import { orderFromDraft, spokenItems, whyNotCallOrder, callForAi, fingerprintOf, waitForHours, whyNotCall } from "../calls/rules";
 
 const now = Date.parse("2026-12-26T06:00:00Z"); // noon in Dhaka
@@ -72,12 +73,29 @@ test("a customer may confirm in the chat after a missed or a failed call", () =>
 
 test("a placed order is called about only while it is pending with money due", () => {
   const order = { orderStatus: "Pending", dueAmount: 500, products: [] };
-  assert.equal(whyNotCallOrder(order), null);
-  assert.match(whyNotCallOrder({ ...order, orderStatus: "Shipped" })!, /not pending/);
-  assert.match(whyNotCallOrder({ ...order, dueAmount: 0 })!, /nothing left to pay/);
-  assert.match(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "RINGING", at: new Date() } })!, /on its way/);
-  assert.equal(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "NO_ANSWER", at: new Date() } }), null);
+  assert.equal(whyNotCallOrder(order, true), null);
+  assert.match(whyNotCallOrder({ ...order, orderStatus: "Shipped" }, true)!, /not pending/);
+  assert.match(whyNotCallOrder({ ...order, dueAmount: 0 }, true)!, /nothing left to pay/);
+  assert.match(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "RINGING", at: new Date() } }, true)!, /on its way/);
+  assert.equal(whyNotCallOrder({ ...order, confirmationCall: { ref: "a-1", status: "NO_ANSWER", at: new Date() } }, true), null);
   assert.deepEqual(spokenItems([{ quantity: 2, productDetails: { name: "A" } }, { quantity: 1, productDetails: null }, { quantity: 1, name: "B" }]), ["২টি A", "B"]);
+});
+
+test("a website order is called once, and again only when nobody answered", () => {
+  const order = (status?: string, attempts = 1) => ({
+    orderStatus: "Pending", dueAmount: 500,
+    ...(status ? { confirmationCall: { ref: "a-1", status, attempts, at: new Date(now - 60_000) } } : {}),
+  });
+  assert.equal(whyNotCallOrder(order(), false, 0, now), null);
+  assert.match(whyNotCallOrder(order("NO_ANSWER"), false, 0, now)!, /already/);
+  assert.equal(whyNotCallOrder(order("NO_ANSWER"), false, 1, now), null);
+  assert.match(whyNotCallOrder(order("NO_ANSWER", 2), false, 1, now)!, /already/);
+  for (const status of ["CONFIRMED", "CANCELLED", "HOLD", "FAILED"]) assert.match(whyNotCallOrder(order(status), false, 2, now)!, /already/);
+});
+
+test("the summary counts each call once", () => {
+  const calls = ["CONFIRMED", "CONFIRMED_CHAT", "NO_INPUT", "CANCELLED", "HOLD", "FAILED", "RINGING"].map((status) => ({ status, at: new Date(now) }));
+  assert.deepEqual(summarize(calls, now), { called: 7, confirmed: 1, cancelled: 1, askedForPerson: 1, missed: 2, failed: 1, active: 1 });
 });
 
 test("a confirmed draft becomes the order the customer agreed to, or none", () => {

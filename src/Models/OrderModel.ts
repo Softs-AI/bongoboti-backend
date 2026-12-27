@@ -297,6 +297,7 @@ const orderSchema = new mongoose.Schema(
       status: { type: String },
       reason: { type: String },
       attempts: { type: Number },
+      auto: { type: Boolean },
       at: { type: Date },
     },
     posOrderId: {
@@ -331,6 +332,7 @@ orderSchema.index({ orderId: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ createdAt: 1 });
 orderSchema.index({ "confirmationCall.ref": 1 }, { sparse: true });
+orderSchema.index({ "confirmationCall.at": -1 }, { sparse: true });
 
 const Order = mongoose.model("Order", orderSchema);
 

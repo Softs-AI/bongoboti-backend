@@ -54,11 +54,13 @@ export const whyNotCall = (draft: any, byStaff: boolean, now = Date.now()): stri
   return null;
 };
 
-/** The same for a placed order. Only staff call about those. */
-export const whyNotCallOrder = (order: any, now = Date.now()): string | null => {
+/** The same for a placed order. `retries`: how often it is called again when nobody answers. */
+export const whyNotCallOrder = (order: any, byStaff: boolean, retries = 0, now = Date.now()): string | null => {
+  const call: ConfirmationCall | undefined = order.confirmationCall?.ref ? order.confirmationCall : undefined;
   if (order.orderStatus !== "Pending") return "This order is not pending any more.";
   if (!(order.dueAmount > 0)) return "There is nothing left to pay on this order, and the call asks about cash on delivery.";
-  if (isActive(order.confirmationCall?.ref ? order.confirmationCall : undefined, now)) return "A call to this customer is on its way already.";
+  if (isActive(call, now)) return "A call to this customer is on its way already.";
+  if (!byStaff && call && !(isMissed(call.status) && call.attempts <= retries)) return "This order was called about already.";
   return null;
 };
 
