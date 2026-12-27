@@ -80,10 +80,10 @@ const imageUrl = (key: string, base: string) =>
 
 /** Our own picture with the whole saree in a square (see cardPicture.ts), or the plain one for an unusual key. */
 /** Meta keeps a picture by its address, so a new design needs a new number. */
-const CARD_DESIGN = 2;
-export const cardImage = (key: string, imageBaseUrl: string, order = false) => {
+const CARD_DESIGN = 3;
+export const cardImage = (key: string, imageBaseUrl: string, kind: "" | "-order" | "-orders" = "") => {
   const own = /^products\/(\d{10,16})$/.exec(key)?.[1];
-  return own ? `${API_URL}/v1/messenger/card/${own}${order ? "-order" : ""}.jpg?v=${CARD_DESIGN}` : imageUrl(key, imageBaseUrl);
+  return own ? `${API_URL}/v1/messenger/card/${own}${kind}.jpg?v=${CARD_DESIGN}` : imageUrl(key, imageBaseUrl);
 };
 
 /** An order as its card shows it. The amounts are the shop's own, never the model's. */
@@ -99,7 +99,7 @@ export interface OrderCard {
 const taka = (amount: number) => `৳${Math.round(amount).toLocaleString("en-US")}`;
 
 export const buildOrderCard = (order: OrderCard, bangla: boolean, imageBaseUrl: string) => {
-  const image = cardImage(order.products[0]?.mainImageUrl ?? "", imageBaseUrl, true);
+  const image = cardImage(order.products[0]?.mainImageUrl ?? "", imageBaseUrl, order.lines.length > 1 ? "-orders" : "-order");
   const items = order.lines.map((l) => `${l.quantity} x ${l.name}`).join(", ");
   const say = bangla
     ? { title: `মোট ${taka(order.total)} (ডেলিভারি ${taka(order.delivery)} সহ)`, buttons: ["সব ঠিক আছে", "ঠিকানা বদলাব", "অর্ডার বদলাব"] }
