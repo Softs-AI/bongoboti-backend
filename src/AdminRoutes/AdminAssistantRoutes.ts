@@ -3,6 +3,7 @@ import {
   answerAssistantAction,
   chatWithAssistant,
   clearAssistantSession,
+  getAssistantOverview,
   getAssistantSession,
   listAssistantThreads,
   openAssistantThread,
@@ -31,6 +32,7 @@ const router = Router();
 router.post("/chat", TokenVerify, AdminVerify, chatWithAssistant);
 router.post("/actions/:actionId", TokenVerify, AdminVerify, answerAssistantAction);
 router.get("/session", TokenVerify, AdminVerify, getAssistantSession);
+router.get("/overview", TokenVerify, AdminVerify, getAssistantOverview);
 router.delete("/session", TokenVerify, AdminVerify, clearAssistantSession);
 router.get("/threads", TokenVerify, AdminVerify, listAssistantThreads);
 router.post("/threads/new", TokenVerify, AdminVerify, startNewAssistantThread);

@@ -1,6 +1,6 @@
 import { looksSecret } from "./memory";
 
-/** How one admin wants Dalal to talk to them. Their own choice, for them only. */
+/** How one admin wants Advance AI to talk to them. Their own choice, for them only. */
 export const REPLY_LANGUAGES = ["auto", "bangla", "banglish", "english"] as const;
 export const REPLY_LENGTHS = ["short", "balanced", "detailed"] as const;
 export const REPLY_TONES = ["friendly", "formal", "direct"] as const;
@@ -14,7 +14,7 @@ export interface AssistantPreferences {
   /** Their own buttons on an empty chat, in place of the standard ones. */
   starters: string[];
   enterSends: boolean;
-  /** Whether Dalal learns from their chats and uses what it learned. */
+  /** Whether Advance AI learns from their chats and uses what it learned. */
   memory: boolean;
 }
 

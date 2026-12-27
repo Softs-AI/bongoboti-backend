@@ -1,9 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "crypto";
 import AssistantSettings from "../AdminModels/AssistantSettingsModel";
-import { GEMINI_API_KEY, GEMINI_MODEL } from "../Config";
+import { GEMINI_API_KEY } from "../Config";
+import { AUTO_MODEL } from "./autoModel";
 
 /**
- * Where Dalal Chat's Gemini key comes from: the one saved on the Dalal Chat
+ * Where Advance AI's Gemini key comes from: the one saved on the Advance AI
  * page, else GEMINI_API_KEY in the env. The saved key is encrypted with a key
  * derived from JWT_SECRET_KEY, so the database alone does not give it away.
  */
@@ -70,13 +71,13 @@ export const removeGeminiKey = async () => {
   );
 };
 
-/** The model chosen on the Dalal Chat page, else the server's GEMINI_MODEL. */
+/** The model chosen on the Advance AI page, else AUTO_MODEL: each message gets the one that suits it. */
 export const loadGeminiModel = async (): Promise<string> => {
   const saved = await AssistantSettings.findOne({ server: serverId() }).select("model").lean();
-  return saved?.model || GEMINI_MODEL;
+  return saved?.model || AUTO_MODEL;
 };
 
-/** null goes back to the server's GEMINI_MODEL. */
+/** null goes back to automatic. */
 export const saveGeminiModel = async (model: string | null) => {
   await AssistantSettings.updateOne(
     { server: serverId() },

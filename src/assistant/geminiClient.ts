@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { OpenAiLike } from "./agentLoop";
+import type { ModelPlan } from "./autoModel";
 import { geminiKeyId, loadGeminiKey } from "./geminiKey";
 import { GeminiPrice, priceOf, readyPrices, routedTo } from "./geminiPrices";
 import { limitRestMs, loadKeyQuota, noteAnswer, noteQuota, QuotaFacts, quotaFactsOf } from "./keyQuota";
@@ -73,24 +74,28 @@ interface ClientOptions {
   /** Asked in this order when the wanted model is slow, overloaded or at its usage limit. */
   backups?: string[];
   giveUpMs?: number;
+  /** Automatic mode: picks the models for each request, in place of `args.model` and the backups. */
+  plan?: (messages: any[]) => ModelPlan;
 }
 
 export const createGeminiClient = (
   apiKey: string,
   userId?: string,
-  { backups = DALAL_BACKUPS, giveUpMs = GIVE_UP_MS }: ClientOptions = {},
+  { backups = DALAL_BACKUPS, giveUpMs = GIVE_UP_MS, plan }: ClientOptions = {},
 ): OpenAiLike => ({
   chat: {
     completions: {
-      create: (args: any) =>
-        firstAnswer(
-          [args.model, ...backups],
+      create: (args: any) => {
+        const planned = plan?.(args.messages);
+        const efforts = new Map(planned?.steps.map(({ model, effort }) => [model, effort]));
+        return firstAnswer(
+          planned ? planned.steps.map(({ model }) => model) : [args.model, ...backups],
           async (model, signal) => {
             const startedAt = Date.now();
             try {
               const { data } = await axios.post(
                 `${GEMINI_URL}/chat/completions`,
-                { ...args, model },
+                { ...args, model, ...(efforts.get(model) ? { reasoning_effort: efforts.get(model) } : {}) },
                 { timeout: giveUpMs, signal, headers: authHeaders(apiKey) },
               );
               noteAnswer(apiKey, model);
@@ -105,8 +110,9 @@ export const createGeminiClient = (
               throw e;
             }
           },
-          { scope: geminiKeyId(apiKey), hedgeMs: HEDGE_MS, giveUpMs, timedOut },
-        ),
+          { scope: geminiKeyId(apiKey), hedgeMs: planned?.hedgeMs ?? HEDGE_MS, giveUpMs, timedOut },
+        );
+      },
     },
   },
 });

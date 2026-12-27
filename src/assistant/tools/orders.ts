@@ -25,7 +25,7 @@ export const orderTools = [
       const order = asRec(asRec(await ctx.api.get(`/orders/single-order/${args.orderId}`)).result);
       if (typeof order.orderId !== "string") throw new AdminApiError(404, "Order not found");
       await ctx.api.patch(`/orders/add/note/${order.orderId}`, {
-        note: { name: ctx.userName || "Dalal Chat", message: args.note.trim() },
+        note: { name: ctx.userName || "Advance AI", message: args.note.trim() },
       });
       return confirmation({ name: order.orderId, adminPath: `/orders/${order.orderId}` });
     },

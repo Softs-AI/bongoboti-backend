@@ -5,7 +5,7 @@ import { MessageSchema } from "./AssistantConversationModel";
 /**
  * A finished chat, set aside when the admin starts a new one. The live chat
  * stays in AssistantConversation (one per user); this collection only
- * holds the earlier ones for the Dalal Chat history list.
+ * holds the earlier ones for the Advance AI history list.
  */
 export interface AssistantChatThreadDocument extends Document {
   userId: Types.ObjectId;

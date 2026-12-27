@@ -22,7 +22,7 @@ export interface AssistantUserMemoryDocument extends Document {
   topics: Map<string, number>;
   notes: AssistantMemoryNote[];
   lastLanguage?: MemoryLanguage;
-  /** What they chose in Dalal Chat settings; see src/assistant/personal.ts. */
+  /** What they chose in Advance AI settings; see src/assistant/personal.ts. */
   preferences?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;

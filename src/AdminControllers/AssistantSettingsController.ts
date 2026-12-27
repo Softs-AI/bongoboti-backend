@@ -1,5 +1,6 @@
 import { HttpStatusCode } from "axios";
 import { RequestHandler } from "express";
+import { AUTO_CHECK_MODEL, AUTO_MODEL } from "../assistant/autoModel";
 import {
   checkGeminiKey,
   findBackupModel,
@@ -21,7 +22,6 @@ import { priceStatus } from "../assistant/geminiPrices";
 import { loadKeyQuota } from "../assistant/keyQuota";
 import { assistantChatLimiter } from "../assistant/rateLimiter";
 import { wakeAllModels } from "../assistant/modelRace";
-import { GEMINI_MODEL } from "../Config";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 
 const KEY_PATTERN = /^[A-Za-z0-9._-]{20,200}$/;
@@ -38,9 +38,12 @@ const failed = (res: any, what: string, error: any) => {
 /** `AdminVerify` loaded the user from the verified token. */
 export const isSuperAdmin = (req: any, res: any) => {
   if (req.body?.user?.role === "super-admin") return true;
-  fail(res, HttpStatusCode.Forbidden, "Only a super admin can change Dalal Chat settings.");
+  fail(res, HttpStatusCode.Forbidden, "Only a super admin can change Advance AI settings.");
   return false;
 };
+
+/** Automatic has no model of its own, so its first choice is tried. */
+const modelToTry = (choice: string) => (choice === AUTO_MODEL ? AUTO_CHECK_MODEL : choice);
 
 const sendStatus = async (res: any, notice?: string) =>
   res.status(HttpStatusCode.Ok).json({
@@ -51,7 +54,7 @@ const sendStatus = async (res: any, notice?: string) =>
   });
 
 const addHistory = (req: any, descriptions: string) =>
-  AddNewHistory({ userId: String(req.body.user._id), title: "Dalal Chat settings", descriptions }).catch(
+  AddNewHistory({ userId: String(req.body.user._id), title: "Advance AI settings", descriptions }).catch(
     () => console.error("assistant settings: audit log failed"),
   );
 
@@ -76,7 +79,7 @@ const checkModel = async (apiKey: string, model: string, saved: string): Promise
   } catch (error) {
     const e = failureOf("model check", error);
     if (e.status === 404) return { problem: `This key cannot use the model ${model}. Nothing was saved.`, missing: true };
-    if (e.status === 402) return { notice: `${saved}, but the key's Google billing account has no credit left. Add credit to use Dalal Chat.` };
+    if (e.status === 402) return { notice: `${saved}, but the key's Google billing account has no credit left. Add credit to use Advance AI.` };
     if (e.status !== undefined && e.status < 500 && e.status !== 429) {
       return { problem: `Gemini refused to answer with ${model} (${label(e)}). Nothing was saved. Try another model, or check billing in Google AI Studio.` };
     }
@@ -85,8 +88,8 @@ const checkModel = async (apiKey: string, model: string, saved: string): Promise
     if (backup) {
       return {
         notice: limited
-          ? `${saved}, but this key's usage limit for ${model} is reached. Dalal Chat will answer with ${backup} meanwhile.`
-          : `${saved}. ${model} is slow or busy right now, so Dalal Chat will answer with ${backup} until it is quick again.`,
+          ? `${saved}, but this key's usage limit for ${model} is reached. Advance AI will answer with ${backup} meanwhile.`
+          : `${saved}. ${model} is slow or busy right now, so Advance AI will answer with ${backup} until it is quick again.`,
       };
     }
     if (limited) return { notice: `${saved}, but this key's usage limit is reached for now. Check its quota or billing if this continues.` };
@@ -131,15 +134,15 @@ export const saveAssistantSettings: RequestHandler = async (req, res) => {
     }
     const accepted = await checkKey(apiKey);
     if ("problem" in accepted) return fail(res, HttpStatusCode.UnprocessableEntity, accepted.problem);
-    const model = await loadGeminiModel();
+    const model = modelToTry(await loadGeminiModel());
     let check = await checkModel(apiKey, model, "Key saved");
     // A model chosen with the old key must not lock the new key out.
-    const useDefault = check.missing && model !== GEMINI_MODEL;
-    if (useDefault) check = await checkModel(apiKey, GEMINI_MODEL, "Key saved");
+    const useDefault = check.missing && model !== AUTO_CHECK_MODEL;
+    if (useDefault) check = await checkModel(apiKey, AUTO_CHECK_MODEL, "Key saved");
     if ("problem" in check) return fail(res, HttpStatusCode.UnprocessableEntity, check.problem);
     if (useDefault) {
       await saveGeminiModel(null);
-      check = { notice: `${check.notice ?? "Key saved."} This key cannot use ${model}, so the model is now ${GEMINI_MODEL}.` };
+      check = { notice: `${check.notice ?? "Key saved."} This key cannot use ${model}, so the model is now chosen automatically.` };
     }
     await saveGeminiKey(apiKey, req.body.user._id);
     await addHistory(req, "Gemini API key saved.");
@@ -186,6 +189,12 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
   if (!isSuperAdmin(req, res)) return;
   try {
     const model = typeof req.body?.model === "string" ? req.body.model.trim() : "";
+    if (model === AUTO_MODEL) {
+      await saveGeminiModel(null);
+      wakeAllModels();
+      await addHistory(req, "Gemini model set to automatic.");
+      return await sendStatus(res);
+    }
     if (!MODEL_PATTERN.test(model)) return fail(res, HttpStatusCode.BadRequest, "Choose a model from the list.");
     const apiKey = await loadGeminiKey();
     if (!apiKey) return fail(res, HttpStatusCode.Conflict, "Add an API key first.");
@@ -207,7 +216,8 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
 export const testAssistantConnection: RequestHandler = async (req, res) => {
   if (!isSuperAdmin(req, res)) return;
   try {
-    const [apiKey, model] = await Promise.all([loadGeminiKey(), loadGeminiModel()]);
+    const [apiKey, choice] = await Promise.all([loadGeminiKey(), loadGeminiModel()]);
+    const model = modelToTry(choice);
     if (!apiKey) return fail(res, HttpStatusCode.Conflict, "Add an API key first.");
     if (!assistantChatLimiter.tryConsume(String(req.body.user._id))) {
       return fail(res, HttpStatusCode.TooManyRequests, "Please wait a minute and try again.");
@@ -227,7 +237,7 @@ export const testAssistantConnection: RequestHandler = async (req, res) => {
             success: true,
             model: backup,
             durationMs: Date.now() - startedAt,
-            notice: `${model} ${why} right now, so Dalal Chat answers with ${backup}.`,
+            notice: `${model} ${why} right now, so Advance AI answers with ${backup}.`,
           });
         }
       }

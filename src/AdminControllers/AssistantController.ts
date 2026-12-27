@@ -26,8 +26,10 @@ import {
   type PrivateCopy,
   type PrivateEntry,
 } from "../assistant/privacy";
+import { AUTO_MODEL, autoPlan } from "../assistant/autoModel";
 import { getGeminiClient } from "../assistant/geminiClient";
 import { loadGeminiModel } from "../assistant/geminiKey";
+import { loadShopOverview } from "../assistant/overview";
 import { buildPersonalBrief, cleanPreferences } from "../assistant/personal";
 import { permissionsForRole } from "../assistant/permissions";
 import { assistantChatLimiter } from "../assistant/rateLimiter";
@@ -104,7 +106,7 @@ export const allowed = (req: any, res: any) => {
     return null;
   }
   if (!id.permissions) {
-    fail(res, HttpStatusCode.Forbidden, "Your role cannot use Dalal Chat.");
+    fail(res, HttpStatusCode.Forbidden, "Your role cannot use Advance AI.");
     return null;
   }
   return { ...id, permissions: id.permissions };
@@ -293,9 +295,9 @@ const auditToolCalls = async (
         .slice(0, AUDIT_ARGS_CAP);
       await AddNewHistory({
         userId: ids.userId,
-        title: `Dalal Chat: ${call.name}`,
+        title: `Advance AI: ${call.name}`,
         // The history page renders this as HTML.
-        descriptions: `Confirmed in Dalal Chat, ${call.ok ? "done" : "failed"}.${args ? ` ${escapeHtml(args)}` : ""}`,
+        descriptions: `Confirmed in Advance AI, ${call.ok ? "done" : "failed"}.${args ? ` ${escapeHtml(args)}` : ""}`,
       });
     } catch (error) {
       console.error(`assistant: audit log failed (${errorLabel(error)})`);
@@ -312,12 +314,16 @@ export const chatWithAssistant: RequestHandler = async (req, res) => {
     const parsed = parseChatBody(req.body);
     if (!parsed.ok) return fail(res, HttpStatusCode.BadRequest, parsed.message);
 
-    const [client, model] = await Promise.all([getGeminiClient(id.userId), loadGeminiModel()]);
+    const model = await loadGeminiModel();
+    const client = await getGeminiClient(
+      id.userId,
+      model === AUTO_MODEL ? { plan: autoPlan(parsed.text, parsed.imageKeys.length) } : {},
+    );
     if (!client) {
       return fail(
         res,
         HttpStatusCode.ServiceUnavailable,
-        "Dalal Chat has no Gemini API key yet. A super admin can add it in Dalal Chat settings.",
+        "Advance AI has no Gemini API key yet. A super admin can add it in Advance AI settings.",
       );
     }
 
@@ -657,6 +663,19 @@ export const getAssistantSession: RequestHandler = async (req, res) => {
   }
 };
 
+/** The shop's figures for an empty chat, straight from the admin routes: no AI call. */
+export const getAssistantOverview: RequestHandler = async (req, res) => {
+  try {
+    const id = allowed(req, res);
+    if (!id) return;
+    const result = await loadShopOverview(createAdminApiClient({ token: id.token }), id.permissions);
+    return res.status(HttpStatusCode.Ok).json({ success: true, ...result });
+  } catch (error) {
+    console.error(`assistant: loading the overview failed (${errorLabel(error)})`);
+    return fail(res, HttpStatusCode.InternalServerError, "Something went wrong.");
+  }
+};
+
 const OBJECT_ID_HEX = /^[a-f0-9]{24}$/i;
 
 /** Empties the live chat; it moves to the history, nothing is wiped. */
@@ -674,7 +693,7 @@ export const clearAssistantSession: RequestHandler = async (req, res) => {
 };
 
 // ---------------------------------------------------------------------------
-// Chat history (Dalal Chat page). The live chat is AssistantConversation; a
+// Chat history (Advance AI page). The live chat is AssistantConversation; a
 // finished one is moved to AssistantChatThread when a new chat starts or an
 // older one is reopened. Everything is scoped to the verified user.
 

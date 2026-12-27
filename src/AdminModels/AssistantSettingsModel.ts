@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 /**
- * The Gemini key and model an admin saved from the Dalal Chat page. Only the
+ * The Gemini key and model an admin saved from the Advance AI page. Only the
  * encrypted form of the key is stored; see src/assistant/geminiKey.ts.
  */
 export interface AssistantSettingsDocument extends Document {
@@ -10,7 +10,7 @@ export interface AssistantSettingsDocument extends Document {
   encryptedKey?: string;
   /** Last characters of the key, so an admin can tell which one is saved. */
   keyEnding?: string;
-  /** The chosen model; without one GEMINI_MODEL is used. */
+  /** The chosen model; without one each message gets the model that suits it. */
   model?: string;
   /** What the shop wants to spend a month at most. Only shown and warned about. */
   monthlyBudgetUsd?: number;
