@@ -1,7 +1,7 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
-import { Attachment, IncomingEvent, REPLY_WINDOW_MS } from "./events";
+import { Attachment, IncomingEvent, REPLY_WINDOW_MS, ReactionEvent } from "./events";
 
 const HISTORY = 40;
 const PREVIEW_CHARS = 200;
@@ -55,6 +55,38 @@ export const storeEvent = async (event: IncomingEvent) => {
     const message = await MessengerMessage.findOne({ mid: event.mid }).select("_id").lean();
     return { conversationId, messageId: String(message?._id ?? ""), isNew: false, hasName: true, pausedUntil: conversation.aiPausedUntil };
   }
+};
+
+/**
+ * Whether a reaction says something that a shop assistant would answer: it is
+ * on a product or a photo, on the question we just asked, or it is a bad one.
+ * A heart on "thank you" is not.
+ */
+export const wantsAnswer = (
+  emoji: string,
+  on: { from: string; text: string; products: unknown[]; attachments: unknown[] },
+  isLatest: boolean,
+): boolean => {
+  if (!emoji || on.from === "customer") return false;
+  if (/[👎😠😡😢😭]/u.test(emoji)) return true;
+  return Boolean(on.products.length || on.attachments.length) || (isLatest && /[?？]/.test(on.text));
+};
+
+/**
+ * Notes a reaction on its message. One that wants an answer comes back as a
+ * customer message, once for each message reacted to.
+ */
+export const storeReaction = async ({ pageId, psid, mid, emoji, sentAt }: ReactionEvent) => {
+  const conversation = await MessengerConversation.findOne({ pageId, psid }).select("_id").lean();
+  if (!conversation) return null;
+  const on = await MessengerMessage.findOneAndUpdate(
+    { conversationId: conversation._id, mid },
+    emoji ? { $set: { reaction: emoji } } : { $unset: { reaction: 1 } },
+  ).lean();
+  if (!on || !emoji) return null;
+  const isLatest = !(await MessengerMessage.exists({ conversationId: conversation._id, sentAt: { $gt: on.sentAt }, mid: { $ne: `reaction:${mid}` } }));
+  if (!wantsAnswer(emoji, on, isLatest)) return null;
+  return storeEvent({ kind: "customer", pageId, psid, mid: `reaction:${mid}`, text: emoji, attachments: [], replyToMid: mid, sentAt });
 };
 
 /** Saves something we sent. */
@@ -142,7 +174,11 @@ export const historyFor = async (conversationId: string) => {
   const replyNote = (mid?: string) => {
     const to = mid && answered.find((m) => m.mid === mid);
     if (!to) return "";
-    return `[in reply to: ${to.products.length ? `cards ${cardNote(to.products)}` : (to.text || to.heard || "").slice(0, 200)}]`;
+    const said = to.products.length
+      ? `cards ${cardNote(to.products)}`
+      : (to.text || to.heard || to.attachments.map((a) => a.type).join(", ")).slice(0, 900);
+    // The brackets of a note inside the note would end it early.
+    return `[in reply to${to.from === "customer" ? " their own message" : ""}: ${said.replace(/[[\]]/g, "")}]`;
   };
   return messages
     .reverse()
@@ -150,9 +186,10 @@ export const historyFor = async (conversationId: string) => {
       role: m.from === "customer" ? ("user" as const) : ("assistant" as const),
       content: [
         replyNote(m.replyToMid),
-        m.text.slice(0, 1000),
+        m.mid?.startsWith("reaction:") ? `[reacted to it with ${m.text}]` : m.text.slice(0, 1000),
         ...(m.heard ? [m.heard] : m.attachments.map((a) => `[${a.type}]`)),
         ...(m.products.length ? [`[cards shown: ${cardNote(m.products)}]`] : []),
+        ...(m.reaction ? [`[the customer reacted to this with ${m.reaction}]`] : []),
       ]
         .filter(Boolean)
         .join("\n"),

@@ -220,7 +220,7 @@ const sendSettings = async (res: any, notice?: string) =>
   res.json({ success: true, ...(await connectionStatus()), ...(notice ? { notice } : {}) });
 
 const SUBSCRIBE_IN_META =
-  "One step is left in Meta if it is not done yet: Messenger API settings, Add Subscriptions, tick messages, messaging_postbacks and message_echoes.";
+  "One step is left in Meta if it is not done yet: Messenger API settings, Add Subscriptions, tick messages, messaging_postbacks, message_echoes and message_reactions.";
 
 /** Has Meta send this Page's messages here. Returns what is left to do by hand, if anything. */
 const deliverMessagesHere = async (c: MessengerConnection, maySubscribe: boolean) => {

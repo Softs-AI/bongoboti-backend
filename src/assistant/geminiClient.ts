@@ -247,9 +247,14 @@ export const getGeminiClient = async (userId?: string, options?: ClientOptions):
   return apiKey ? createGeminiClient(apiKey, userId, options) : null;
 };
 
-/** Puts a picture or a recording into words. Throws a GeminiError when no model could. */
+export interface FilePart {
+  mimeType: string;
+  data: Buffer;
+}
+
+/** Puts pictures or a recording into words. Throws a GeminiError when no model could. */
 export const readFileWithGemini = async (
-  file: { mimeType: string; data: Buffer },
+  files: FilePart | FilePart[],
   instruction: string,
   models: string[],
   timeoutMs: number,
@@ -268,7 +273,7 @@ export const readFileWithGemini = async (
               role: "user",
               parts: [
                 { text: instruction },
-                { inline_data: { mime_type: file.mimeType, data: file.data.toString("base64") } },
+                ...[files].flat().map((file) => ({ inline_data: { mime_type: file.mimeType, data: file.data.toString("base64") } })),
               ],
             },
           ],

@@ -14,6 +14,8 @@ export interface MessengerMessageDocument extends Document {
   products: { id: string; slug: string; name: string; price: number; discountPrice: number; mainImageUrl: string }[];
   adminName: string;
   replyToMid?: string;
+  /** The emoji the customer put on this message. */
+  reaction?: string;
   sentAt: Date;
 }
 
@@ -42,6 +44,7 @@ const MessengerMessageSchema = new Schema<MessengerMessageDocument>(
     },
     adminName: { type: String, default: "" },
     replyToMid: { type: String },
+    reaction: { type: String },
     sentAt: { type: Date, required: true },
   },
   { timestamps: true },

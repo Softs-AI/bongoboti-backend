@@ -12,7 +12,7 @@ export const OWN_METADATA = "bongoboti";
 export const ORDER_PAYLOAD = "order:";
 const API_URL = (process.env.PUBLIC_API_URL || "https://api.bongoboti.com").replace(/\/+$/, "");
 const WEBHOOK_URL = `${API_URL}/v1/messenger/webhook`;
-const WEBHOOK_FIELDS = "messages,messaging_postbacks,message_echoes";
+const WEBHOOK_FIELDS = "messages,messaging_postbacks,message_echoes,message_reactions";
 
 type PageAccess = { pageId: string; pageToken: string };
 
