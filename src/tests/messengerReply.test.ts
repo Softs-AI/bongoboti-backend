@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runAgent, strangeCodes } from "../messenger/agent";
+import { FOREIGN_LETTERS, lettersOf, runAgent, strangeCodes } from "../messenger/agent";
+import { pickPhotos, readKnowledge } from "../messenger/knowledge";
+import { rescueTry } from "../messenger/store";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
 
 const job = { conversationId: "c", messageId: "m1" };
 
 const setup = (patch: Partial<ReplyDeps> = {}) => {
-  const log = { texts: [] as string[], cards: 0, handovers: [] as string[], saved: [] as string[] };
+  const log = { texts: [] as string[], cards: 0, photos: [] as string[], handovers: [] as string[], saved: [] as string[] };
   const deps: ReplyDeps = {
     isAiOn: async () => true,
     unanswered: async () => [{ id: "m1", text: "hi", attachments: [] }],
@@ -15,6 +17,7 @@ const setup = (patch: Partial<ReplyDeps> = {}) => {
     typing: async () => undefined,
     sendText: async (_c, text) => { log.texts.push(text); },
     sendCards: async () => { log.cards++; },
+    sendPhotos: async (_c, photos) => { log.photos.push(...photos.map((p) => p.key)); },
     markAnswered: async (_c, id) => { log.saved.push(id); },
     handover: async (_c, reason) => { log.handovers.push(reason); return true; },
     readFiles: async () => undefined,
@@ -35,7 +38,7 @@ test("nothing is said when AI is off, or a newer message or nothing is waiting",
     { isAiOn: async () => false },
     { unanswered: async () => [] },
     { unanswered: async () => [{ id: "m1", text: "a", attachments: [] }, { id: "m2", text: "b", attachments: [] }] },
-    { unanswered: async () => [{ id: "m1", text: "", attachments: [{ type: "sticker", url: "" }] }] },
+    { unanswered: async () => [{ id: "m1", text: "", attachments: [] }] },
   ]) {
     const { deps, log } = setup(patch);
     assert.equal(await answerConversation(job, deps), "skipped");
@@ -63,8 +66,26 @@ test("a photo or voice message that was read gets an answer", async () => {
   assert.deepEqual([log.texts, log.handovers], [["hello"], []]);
 });
 
+test("a thumbs-up is answered too", async () => {
+  const { deps, log } = setup({ unanswered: async () => [{ id: "m1", text: "", attachments: [{ type: "sticker", url: "" }] }] });
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual(log.texts, ["hello"]);
+});
+
+test("an AI that fails once is asked again", async () => {
+  let tries = 0;
+  const { deps, log } = setup({ think: async () => { if (!tries++) throw new Error("busy"); return { text: "here", cards: [] }; } });
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual([log.texts, log.handovers], [["here"], []]);
+});
+
+test("a forgotten customer is tried again after 3, 10 and 30 minutes, for two hours", () => {
+  const minutes = (n: number) => rescueTry(0, n * 60_000);
+  assert.deepEqual([-5, 2, 3, 9, 10, 30, 119, 121].map(minutes), [0, 0, 1, 1, 2, 3, 3, 0]);
+});
+
 test("the hourly limit is told to the customer only once", async () => {
-  const { deps, log } = setup({ aiRepliesLastHour: async () => 30, handover: async () => false });
+  const { deps, log } = setup({ aiRepliesLastHour: async () => 60, handover: async () => false });
   await answerConversation(job, deps);
   assert.deepEqual(log.texts, []);
 });
@@ -73,7 +94,7 @@ test("unreadable files, limits, failures and empty replies go to a person", asyn
   const cases: { patch: Partial<ReplyDeps>; text?: string }[] = [
     // The question often comes right after the photo.
     { text: HANDOVER_TEXT, patch: { readFiles: async () => "video", unanswered: async () => [{ id: "m0", text: "", attachments: [{ type: "video", url: "u" }] }, { id: "m1", text: "দাম কত?", attachments: [] }] } },
-    { patch: { aiRepliesLastHour: async () => 30 } },
+    { patch: { aiRepliesLastHour: async () => 60 } },
     { patch: { think: async () => { throw new Error("down"); } } },
     { patch: { think: async () => ({ text: " ", cards: [] }) } },
     { patch: { think: async () => ({ text: "", cards: [], handover: "wants a person" }) } },
@@ -105,6 +126,7 @@ const tools = {
   search: async (q: unknown) => ({ content: `found ${q}` }),
   details: async () => ({ content: "" }),
   show: () => ({ content: "shown", shown: [{ id: "A" } as any] }),
+  photos: (id: unknown, numbers: unknown) => pickPhotos(id, numbers, new Map([["A", [{ key: "front", note: "front" }, { key: "border", note: "border" }]]])),
   quote: async () => ({ content: "100 BDT" }),
   saveDraft: async () => ({ content: "saved" }),
   tellTeam: async () => undefined,
@@ -125,6 +147,48 @@ test("the agent uses tools, returns cards and sends Gemini's signature back", as
   const sent = seen[1].messages;
   assert.equal(sent[sent.length - 2].tool_calls[0].extra_content.google.thought_signature, "sig");
   assert.equal(sent[sent.length - 1].content, "found red");
+});
+
+test("the agent sends the saved photos it chose", async () => {
+  const { client } = clientOf(
+    { content: null, tool_calls: [callOf("show_photos", { product_id: "A", photos: [2, 2, 9] })] },
+    { content: "Ei je border ta" },
+  );
+  const reply = await runAgent({ ...base, client });
+  assert.deepEqual(reply.photos, [{ key: "border", note: "border" }]);
+  const { deps, log } = setup({ think: async () => reply });
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual([log.photos, log.texts], [["border"], ["Ei je border ta"]]);
+  assert.ok(pickPhotos("B", [1], new Map()).isError);
+});
+
+test("product knowledge takes only photos that were uploaded for it", () => {
+  const key = "others/knowledge-123e4567-e89b-42d3-a456-426614174000.jpg";
+  assert.deepEqual(readKnowledge({ text: " Pure silk ", photos: [{ key, note: " border " }] }), { text: "Pure silk", photos: [{ key, note: "border" }] });
+  for (const wrong of ["others/messenger-1.jpg", `${key}/../../x`, "https://x.com/a.jpg", undefined])
+    assert.equal(typeof readKnowledge({ photos: [{ key: wrong }] }), "string");
+  assert.equal(typeof readKnowledge({ text: "x".repeat(10_001) }), "string");
+});
+
+test("a reply that mixes in Bangla letters is written again", async () => {
+  const answers = ["Order ta হাতে peye jaben", "Order ta hate peye jaben"];
+  const client: any = { chat: { completions: { create: async () => ({ choices: [{ message: { content: answers.shift() } }] }) } } };
+  const reply = await runAgent({ client, model: "m", history: [{ role: "user", content: "kobe pabo?" }], tools: {} as any, orderNumbers: [], shopFacts: "", catalogue: "", orderState: "", askedTeam: "" } as any);
+  assert.equal(reply.text, "Order ta hate peye jaben");
+});
+
+test("Arabic and Hindi letters are noticed, a Bangla sentence is not", () => {
+  assert.ok(FOREIGN_LETTERS.test("khubi آرامdayok"));
+  assert.ok(FOREIGN_LETTERS.test("यह saree"));
+  assert.ok(!FOREIGN_LETTERS.test("৬০০০-এর মধ্যে আছে। দাম ৳1,590।"));
+});
+
+test("the reply keeps to the letters the customer writes in", () => {
+  const user = (content: string) => ({ role: "user", content });
+  assert.match(lettersOf([user("দাম কত?"), user("dam koto?")]), /Latin letters/);
+  assert.match(lettersOf([user("dam koto?"), user("দাম কত?"), { role: "assistant", content: "ok" }, user("[sticker]")]), /Bangla letters/);
+  assert.match(lettersOf([user("দাম কত?"), user("Order this: P1 Red Saree")]), /Bangla letters/);
+  assert.equal(lettersOf([user("[photo: a red saree]")]), "");
 });
 
 test("asking for a person ends the run with the reason", async () => {

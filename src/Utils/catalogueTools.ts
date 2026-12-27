@@ -45,14 +45,20 @@ const toCard = (p: any): Card => ({
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Product copy is stored as HTML; the model only needs the words. */
-const plainText = (value: unknown) =>
+const plainText = (value: unknown, max = MAX_DETAIL_CHARS) =>
   typeof value === "string"
-    ? value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL_CHARS)
+    ? value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, max)
     : undefined;
 
 export type ToolOutcome = { content: string; isError?: boolean; shown?: Card[] };
 
-export const searchProducts = async (input: unknown, known: Map<string, Card>): Promise<ToolOutcome> => {
+/** What the customer pays is the discount price, or the price where there is none. */
+const upTo = (maxPrice: unknown) =>
+  typeof maxPrice === "number" && maxPrice > 0
+    ? { $expr: { $lte: [{ $cond: [{ $gt: ["$discountPrice", 0] }, "$discountPrice", "$price"] }, maxPrice] } }
+    : {};
+
+export const searchProducts = async (input: unknown, known: Map<string, Card>, maxPrice?: unknown): Promise<ToolOutcome> => {
   const query = typeof input === "string" ? input.trim().slice(0, 100) : "";
   if (!query) return { content: "query must be a non-empty string", isError: true };
 
@@ -60,6 +66,7 @@ export const searchProducts = async (input: unknown, known: Map<string, Card>): 
   const words = query.split(/\s+/).filter(Boolean).map(escapeRegex);
   const attributes = await getAttributes();
   const filter = {
+    ...upTo(maxPrice),
     $and: words.map((word) => ({
       $or: [
         { name: { $regex: word, $options: "i" } },
@@ -94,14 +101,14 @@ export const searchProducts = async (input: unknown, known: Map<string, Card>): 
 };
 
 /** Newest products in stock: for "what do you have?", and when a search finds nothing. */
-export const browseProducts = async (known: Map<string, Card>): Promise<ToolOutcome> => {
-  const results = await Product.find({ isAvailable: true })
+export const browseProducts = async (known: Map<string, Card>, maxPrice?: unknown): Promise<ToolOutcome> => {
+  const results = await Product.find({ isAvailable: true, ...upTo(maxPrice) })
     .sort({ createdAt: -1 })
     .limit(MAX_SEARCH_RESULTS)
     .select(CARD_FIELDS)
     .lean();
   results.forEach((p: any) => known.set(p.id, toCard(p)));
-  if (!results.length) return { content: "Nothing is in stock right now." };
+  if (!results.length) return { content: `Nothing is in stock${typeof maxPrice === "number" ? ` up to ${maxPrice} BDT` : " right now"}.` };
   return {
     content: `In stock now, newest first: ${JSON.stringify(
       results.map((p: any) => ({ id: p.id, slug: p.slug, name: p.name, price_bdt: p.discountPrice || p.price })),
@@ -109,15 +116,15 @@ export const browseProducts = async (known: Map<string, Card>): Promise<ToolOutc
   };
 };
 
-export const searchOrBrowse = async (input: unknown, known: Map<string, Card>): Promise<ToolOutcome> => {
-  if (typeof input !== "string" || !input.trim()) return browseProducts(known);
+export const searchOrBrowse = async (input: unknown, known: Map<string, Card>, maxPrice?: unknown): Promise<ToolOutcome> => {
+  if (typeof input !== "string" || !input.trim()) return browseProducts(known, maxPrice);
   const before = known.size;
-  const found = await searchProducts(input, known);
+  const found = await searchProducts(input, known, maxPrice);
   if (known.size > before || found.content.startsWith("{")) return found;
-  return { content: `Nothing matched "${input.trim().slice(0, 100)}". ${(await browseProducts(known)).content}` };
+  return { content: `Nothing matched "${input.trim().slice(0, 100)}". ${(await browseProducts(known, maxPrice)).content}` };
 };
 
-export const getProductDetails = async (input: unknown, known: Map<string, Card>): Promise<ToolOutcome> => {
+export const getProductDetails = async (input: unknown, known: Map<string, Card>, maxChars = MAX_DETAIL_CHARS): Promise<ToolOutcome> => {
   const slug = typeof input === "string" ? input.trim() : "";
   if (!slug) return { content: "slug must be a non-empty string", isError: true };
   const p: any = await Product.findOne({ slug }).select("-buyingPrice").lean();
@@ -135,8 +142,8 @@ export const getProductDetails = async (input: unknown, known: Map<string, Card>
         name: a.name,
         values: a.values.map((v) => v.name),
       })),
-      details: plainText(p.details ?? p.productDescription),
-      how_to_use: plainText(p.howToUse),
+      details: plainText(p.details ?? p.productDescription, maxChars),
+      how_to_use: plainText(p.howToUse, maxChars),
     }),
   };
 };

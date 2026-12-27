@@ -3,10 +3,10 @@ import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
 import { Attachment, IncomingEvent, REPLY_WINDOW_MS } from "./events";
 
-const HISTORY = 30;
+const HISTORY = 40;
 const PREVIEW_CHARS = 200;
 /** After staff write, the AI keeps out this long. Then it answers again, so nobody is left waiting. */
-const STAFF_PAUSE_MS = 60 * 60 * 1000;
+const STAFF_PAUSE_MS = 10 * 60 * 1000;
 export const pauseEnd = () => new Date(Date.now() + STAFF_PAUSE_MS);
 const isDuplicate = (error: any) => error?.code === 11000;
 
@@ -65,11 +65,13 @@ export const storeOutgoing = async (entry: {
   text?: string;
   products?: Card[];
   attachments?: Attachment[];
+  /** What the attachments show, for the AI's memory. */
+  heard?: string;
   adminName?: string;
 }) => {
-  const { conversationId, mid, from, text = "", products = [], attachments = [], adminName = "" } = entry;
+  const { conversationId, mid, from, text = "", products = [], attachments = [], heard, adminName = "" } = entry;
   const sentAt = new Date();
-  await MessengerMessage.create({ conversationId, ...(mid ? { mid } : {}), from, text, products, attachments, adminName, sentAt });
+  await MessengerMessage.create({ conversationId, ...(mid ? { mid } : {}), from, text, products, attachments, ...(heard ? { heard } : {}), adminName, sentAt });
   await MessengerConversation.updateOne(
     { _id: conversationId },
     { $set: { lastText: preview(text, attachments, products) }, $max: { lastMessageAt: sentAt } },
@@ -90,6 +92,32 @@ export const unansweredMessages = async (conversationId: string) => {
   return messages.map((m) => ({ id: String(m._id), text: m.text, attachments: m.attachments, heard: m.heard }));
 };
 
+/** Tries again after a customer has waited this long, and gives up after two hours. */
+const RESCUE_AFTER_MS = [3, 10, 30].map((minutes) => minutes * 60 * 1000);
+const RESCUE_UNTIL_MS = 2 * 60 * 60 * 1000;
+
+/** Which try is due for somebody waiting since then, from 1. 0: none. */
+export const rescueTry = (since: number, now: number): number =>
+  now - since > RESCUE_UNTIL_MS ? 0 : RESCUE_AFTER_MS.filter((after) => now - since >= after).length;
+
+/** Customers the AI should have answered: their job was lost, failed, or came while staff were writing. */
+export const forgottenConversations = async (now = Date.now()) => {
+  const conversations = await MessengerConversation.find({
+    aiOn: true,
+    lastMessageAt: { $gte: new Date(now - RESCUE_UNTIL_MS - STAFF_PAUSE_MS) },
+    $expr: { $gt: ["$lastCustomerMessageAt", { $ifNull: ["$answeredUpTo", new Date(0)] }] },
+  })
+    .select("lastCustomerMessageAt aiPausedUntil")
+    .lean();
+  return conversations
+    .map((c) => ({
+      conversationId: String(c._id),
+      // While paused this is in the future, so no try is due.
+      attempt: rescueTry(Math.max(Number(c.lastCustomerMessageAt), Number(c.aiPausedUntil ?? 0)), now),
+    }))
+    .filter((c) => c.attempt > 0);
+};
+
 export const markAnswered = async (conversationId: string, messageId: string) => {
   const message = await MessengerMessage.findById(messageId).select("sentAt").lean();
   if (message) await MessengerConversation.updateOne({ _id: conversationId }, { $max: { answeredUpTo: message.sentAt } });
@@ -103,8 +131,8 @@ export const aiRepliesLastHour = (conversationId: string) =>
     sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
   });
 
-const cardNote = (products: { id: string; slug: string; name: string }[]) =>
-  products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug})`).join("; ");
+const cardNote = (products: { id: string; slug: string; name: string; price?: number; discountPrice?: number }[]) =>
+  products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug}, ${p.discountPrice || p.price} BDT)`).join("; ");
 
 /** The last messages as the model reads them. Shown products keep their ids, so "this one" can be followed. */
 export const historyFor = async (conversationId: string) => {
@@ -114,7 +142,7 @@ export const historyFor = async (conversationId: string) => {
   const replyNote = (mid?: string) => {
     const to = mid && answered.find((m) => m.mid === mid);
     if (!to) return "";
-    return `[in reply to: ${to.products.length ? `cards ${cardNote(to.products)}` : to.text.slice(0, 200)}]`;
+    return `[in reply to: ${to.products.length ? `cards ${cardNote(to.products)}` : (to.text || to.heard || "").slice(0, 200)}]`;
   };
   return messages
     .reverse()

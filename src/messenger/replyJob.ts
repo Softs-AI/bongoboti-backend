@@ -1,8 +1,10 @@
 import type { Card } from "../Utils/catalogueTools";
 import type { AgentReply } from "./agent";
 import type { Attachment } from "./events";
+import type { Photo } from "./knowledge";
 
-const MAX_REPLIES_PER_HOUR = 30;
+/** Against somebody playing with the AI. A long real chat stays below it. */
+const MAX_REPLIES_PER_HOUR = 60;
 export const HANDOVER_TEXT = "আপনার কথা আমাদের টিমকে জানিয়েছি। আমাদের একজন প্রতিনিধি সরাসরি আপনাকে কল করবেন। মোবাইল নম্বরটা আগে না দিয়ে থাকলে এখানে লিখে দিন।";
 export const HANDOVER_TEXT_LATIN = "Apnar kotha amader team ke janiyechi. Amader ekjon protinidhi shorashori apnake call korben. Mobile number ta age na diye thakle ekhane likhe din.";
 
@@ -24,6 +26,7 @@ export interface ReplyDeps {
   /** Both send and save. */
   sendText(conversationId: string, text: string): Promise<void>;
   sendCards(conversationId: string, cards: Card[]): Promise<void>;
+  sendPhotos(conversationId: string, photos: Photo[]): Promise<void>;
   markAnswered(conversationId: string, messageId: string): Promise<void>;
   /** Tells the admins. False when they knew already. The AI stays on. */
   handover(conversationId: string, reason: string): Promise<boolean>;
@@ -55,7 +58,7 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   if (!messages) return "skipped";
   written = messages.map((m) => m.text).join(" ");
   const hasFile = messages.some((m) => m.attachments.some((a) => a.type !== "sticker"));
-  if (!hasFile && messages.every((m) => !m.text.trim())) {
+  if (messages.every((m) => !m.text.trim() && !m.attachments.length)) {
     await deps.markAnswered(conversationId, messageId);
     return "skipped";
   }
@@ -66,7 +69,8 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   await deps.typing(conversationId);
   const unread = hasFile ? await deps.readFiles(messages) : undefined;
   if (unread) return (await waiting()) ? handOver(`The customer sent a file the AI could not read (${unread})`) : "skipped";
-  const reply = await deps.think(conversationId).catch((error: any): AgentReply => {
+  // Once more: the AI is often only overloaded for a moment.
+  const reply = await deps.think(conversationId).catch(() => deps.think(conversationId)).catch((error: any): AgentReply => {
     console.error(`messenger: AI failed (${error?.name ?? "Error"} ${error?.status ?? ""})`);
     return { text: "", cards: [], handover: "The AI did not answer" };
   });
@@ -74,11 +78,13 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   // Thinking takes seconds: a new message or a staff reply makes this one stale.
   if (!(await waiting())) return "skipped";
   if (reply.handover) return handOver(reply.handover);
-  if (!reply.text.trim() && !reply.cards.length) return handOver("The AI had no answer");
+  if (!reply.text.trim() && !reply.cards.length && !reply.photos?.length) return handOver("The AI had no answer");
 
   try {
-    if (reply.text.trim()) await deps.sendText(conversationId, reply.text.trim());
+    // The text last: it asks for the order, and stays in sight above the keyboard.
     if (reply.cards.length) await deps.sendCards(conversationId, reply.cards);
+    if (reply.photos?.length) await deps.sendPhotos(conversationId, reply.photos);
+    if (reply.text.trim()) await deps.sendText(conversationId, reply.text.trim());
   } catch (error: any) {
     return handOver(`Meta did not accept the AI's reply: ${String(error?.message ?? "").slice(0, 200)}`);
   }
