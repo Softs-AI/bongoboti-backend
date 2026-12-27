@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildAlert } from "../messenger/alerts";
-import { isMetaFile, mimeTypeOf } from "../messenger/files";
+import { isMetaFile, mimeTypeOf, photoNote } from "../messenger/files";
+import { pickNumbers, readJson } from "../messenger/photoMatch";
 import { isEmail } from "../Utils/sendMail";
 
 test("a file's kind is told from its bytes", () => {
@@ -21,6 +22,20 @@ test("only files on Meta's own servers are opened", () => {
   assert.ok(isMetaFile("https://cdn.fbsbx.com/v/a.mp4"));
   for (const bad of ["http://cdn.fbsbx.com/a", "https://fbcdn.net.evil.test/a", "https://evilfbcdn.net/a", "https://127.0.0.1/", "x"])
     assert.equal(isMetaFile(bad), false);
+});
+
+test("a photo's note says whether the product is ours", () => {
+  const red = { id: "BB1", slug: "red", name: "Red one", mainImageUrl: "products/1" };
+  assert.equal(photoNote({ description: "A [red] saree", same: red, close: [red] }), "[photo: A red saree SAME AS OUR PRODUCT: Red one (id BB1, slug red)]");
+  assert.match(photoNote({ description: "x", close: [red] }), /NOT FOUND IN OUR SHOP. MOST ALIKE: Red one/);
+  assert.equal(photoNote({ description: "A receipt", close: [] }), "[photo: A receipt]");
+});
+
+test("the model's answer about a photo is read with care", () => {
+  assert.deepEqual(readJson('```json\n{"same": 2}\n```'), { same: 2 });
+  assert.deepEqual(readJson("no idea"), {});
+  assert.deepEqual(pickNumbers([2, "1", 2, 9, 0, -1], ["a", "b"]), ["b", "a"]);
+  assert.deepEqual(pickNumbers("1", ["a"]), []);
 });
 
 test("an alert links to the chat and cannot carry HTML from a customer", () => {

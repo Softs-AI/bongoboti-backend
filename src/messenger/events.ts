@@ -18,6 +18,17 @@ export interface IncomingEvent {
   sentAt: Date;
 }
 
+/** A customer put an emoji on a message, or took it off again. */
+export interface ReactionEvent {
+  pageId: string;
+  psid: string;
+  /** The message it is on. */
+  mid: string;
+  /** Empty when taken off. */
+  emoji: string;
+  sentAt: Date;
+}
+
 export const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Meta takes ordinary replies for 24 hours after the customer last wrote. */
@@ -71,12 +82,24 @@ const readOne = (event: any): IncomingEvent | null => {
   };
 };
 
-/** The messages in a webhook call, oldest first. Receipts and reactions are left out. */
-export const readEvents = (body: any): IncomingEvent[] =>
+const EMOJI: Record<string, string> = { smile: "😆", angry: "😠", sad: "😢", wow: "😮", love: "❤️", like: "👍", dislike: "👎" };
+
+const readReaction = (event: any): ReactionEvent | null => {
+  const [psid, pageId, mid] = [text(event?.sender?.id), text(event?.recipient?.id), text(event?.reaction?.mid)];
+  const at = Number(event?.timestamp);
+  if (!psid || !pageId || !mid || !Number.isFinite(at)) return null;
+  const { action, emoji, reaction } = event.reaction;
+  return { pageId, psid, mid, emoji: action === "react" ? text(emoji).slice(0, 16) || EMOJI[text(reaction)] || "👍" : "", sentAt: new Date(at) };
+};
+
+const readAll = <T extends { sentAt: Date }>(body: any, read: (event: any) => T | null): T[] =>
   body?.object !== "page"
     ? []
     : list(body.entry)
         .flatMap((entry) => list(entry?.messaging))
-        .map(readOne)
-        .filter((event): event is IncomingEvent => event !== null)
+        .flatMap((event) => read(event) ?? [])
         .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+
+/** The messages in a webhook call, oldest first. Receipts and reactions are left out. */
+export const readEvents = (body: any): IncomingEvent[] => readAll(body, readOne);
+export const readReactions = (body: any): ReactionEvent[] => readAll(body, readReaction);

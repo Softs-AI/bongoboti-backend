@@ -1,11 +1,11 @@
 import { RequestHandler } from "express";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
-import { readEvents } from "../messenger/events";
+import { readEvents, readReactions } from "../messenger/events";
 import { fetchProfileName, isValidSignature } from "../messenger/metaApi";
 import { pingInbox, queueReply } from "../messenger/queue";
 import type { ReplyJob } from "../messenger/replyJob";
 import { loadConnection, loadVerifyToken } from "../messenger/settings";
-import { storeEvent } from "../messenger/store";
+import { storeEvent, storeReaction } from "../messenger/store";
 
 /** Meta calls this once, when the webhook address is entered in the Meta app. */
 export const verifyMessengerWebhook: RequestHandler = async (req, res) => {
@@ -53,7 +53,14 @@ export const receiveMessengerWebhook: RequestHandler = async (req, res) => {
           .catch(() => undefined);
       }
     }
-    if (events.length) pingInbox();
+    const reactions = readReactions(body).filter((reaction) => reaction.pageId === connection.pageId);
+    for (const reaction of reactions) {
+      const stored = await storeReaction(reaction);
+      if (stored?.isNew && stored.messageId && connection.aiEnabled) {
+        toAnswer.push({ job: { conversationId: stored.conversationId, messageId: stored.messageId }, pausedUntil: stored.pausedUntil });
+      }
+    }
+    if (events.length || reactions.length) pingInbox();
     // Last: when Redis is down everything is saved already, and Meta's next try queues it.
     await Promise.all(toAnswer.map(({ job, pausedUntil }) => queueReply(job, pausedUntil)));
     return res.sendStatus(200);

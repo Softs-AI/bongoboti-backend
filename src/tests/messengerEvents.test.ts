@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canReply, readEvents } from "../messenger/events";
+import { canReply, readEvents, readReactions } from "../messenger/events";
+import { wantsAnswer } from "../messenger/store";
 
 const page = (...messaging: any[]) => ({ object: "page", entry: [{ id: "P", messaging }] });
 const from = (extra: object, timestamp = 1000) => ({ sender: { id: "C" }, recipient: { id: "P" }, timestamp, ...extra });
@@ -51,6 +52,25 @@ test("receipts, reactions, other objects and rubbish are ignored", () => {
   for (const bad of [{}, null, undefined, "x", { object: "page", entry: 5 }, page(null, from({ message: { text: "no mid" } }))]) {
     assert.deepEqual(readEvents(bad), []);
   }
+});
+
+test("a reaction is read, with its message, and so is taking it off", () => {
+  const react = (reaction: object) => readReactions(page(from({ reaction: { mid: "m3", ...reaction } })))[0];
+  assert.deepEqual(react({ action: "react", reaction: "love", emoji: "❤️" }), { pageId: "P", psid: "C", mid: "m3", emoji: "❤️", sentAt: new Date(1000) });
+  assert.equal(react({ action: "react", reaction: "dislike" }).emoji, "👎");
+  assert.equal(react({ action: "unreact", reaction: "love", emoji: "❤️" }).emoji, "");
+  assert.deepEqual(readReactions(page(from({ message: { mid: "m", text: "x" } }), from({ reaction: {} }), null)), []);
+});
+
+test("only a reaction that says something is answered", () => {
+  const ours = { from: "ai", text: "Dhonnobad", products: [], attachments: [] };
+  assert.equal(wantsAnswer("❤️", ours, true), false);
+  assert.equal(wantsAnswer("❤️", { ...ours, products: [{}] }, false), true);
+  assert.equal(wantsAnswer("👍", { ...ours, text: "Order korben?" }, true), true);
+  assert.equal(wantsAnswer("👍", { ...ours, text: "Order korben?" }, false), false);
+  assert.equal(wantsAnswer("😠", ours, false), true);
+  assert.equal(wantsAnswer("❤️", { ...ours, from: "customer", attachments: [{}] }, true), false);
+  assert.equal(wantsAnswer("", { ...ours, products: [{}] }, true), false);
 });
 
 test("replies are possible for 24 hours", () => {
