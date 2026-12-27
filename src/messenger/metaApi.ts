@@ -184,11 +184,24 @@ const sendSquare = async (c: PageAccess, psid: string, message: { attachment: { 
   }
 };
 
-export const sendCards = (c: PageAccess, psid: string, cards: Card[]) =>
-  sendSquare(c, psid, buildCarousel(cards, STOREFRONT, IMAGE_BASE));
+/** With the plain product photo when the storefront does not draw the framed one, so no card goes out empty. */
+export const withPictures = async <T extends { attachment: { payload: { elements: { image_url?: string }[] } } }>(message: T, photos: string[]): Promise<T> => {
+  await Promise.all(message.attachment.payload.elements.map(async (element, i) => {
+    if (!element.image_url?.includes("/card-image/")) return;
+    const drawn = await axios.head(element.image_url, { timeout: 5000 }).then(({ headers }) => String(headers["content-type"]).startsWith("image/"), () => false);
+    if (drawn) return;
+    const plain = imageUrl(photos[i] ?? "", IMAGE_BASE);
+    if (plain.startsWith("https://")) element.image_url = plain;
+    else delete element.image_url;
+  }));
+  return message;
+};
 
-export const sendOrderCard = (c: PageAccess, psid: string, order: OrderCard, bangla: boolean) =>
-  sendSquare(c, psid, buildOrderCard(order, bangla, STOREFRONT, IMAGE_BASE));
+export const sendCards = async (c: PageAccess, psid: string, cards: Card[]) =>
+  sendSquare(c, psid, await withPictures(buildCarousel(cards, STOREFRONT, IMAGE_BASE), cards.map((card) => card.mainImageUrl)));
+
+export const sendOrderCard = async (c: PageAccess, psid: string, order: OrderCard, bangla: boolean) =>
+  sendSquare(c, psid, await withPictures(buildOrderCard(order, bangla, STOREFRONT, IMAGE_BASE), [order.products[0]?.mainImageUrl ?? ""]));
 
 /** Only a nicety, so a failure is ignored. */
 export const sendTyping = async (c: PageAccess, psid: string): Promise<void> => {
