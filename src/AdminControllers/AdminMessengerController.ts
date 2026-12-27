@@ -17,7 +17,7 @@ import { readPeriod } from "../messenger/performance";
 import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
 import { messengerReport } from "../messenger/report";
 import { connectionStatus, loadConnection, loadVerifyToken, MessengerConnection, saveConnection } from "../messenger/settings";
-import { pauseEnd } from "../messenger/store";
+import { pauseEnd, withQuotes } from "../messenger/store";
 import { s3Config } from "../Utils/AWSOptions";
 import { isEmail } from "../Utils/sendMail";
 import { AddNewHistory } from "../Utils/HistoryUtils";
@@ -114,7 +114,7 @@ export const getConversation: RequestHandler = async (req, res) => {
     return res.json({
       success: true,
       conversation,
-      messages: messages.slice(0, MESSAGES_PAGE).reverse(),
+      messages: await withQuotes(id, messages.slice(0, MESSAGES_PAGE).reverse()),
       hasOlder: messages.length > MESSAGES_PAGE,
       canReply: canReply(conversation.lastCustomerMessageAt, new Date()),
       aiEnabled: connection.aiEnabled,

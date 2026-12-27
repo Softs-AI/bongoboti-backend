@@ -1,5 +1,5 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
-import MessengerMessage from "../AdminModels/MessengerMessageModel";
+import MessengerMessage, { MessengerMessageDocument } from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
 import { Attachment, IncomingEvent, REPLY_WINDOW_MS, ReactionEvent } from "./events";
 
@@ -8,6 +8,9 @@ const PREVIEW_CHARS = 200;
 /** After staff write, the AI keeps out this long. Then it answers again, so nobody is left waiting. */
 const STAFF_PAUSE_MS = 10 * 60 * 1000;
 export const pauseEnd = () => new Date(Date.now() + STAFF_PAUSE_MS);
+/** Marks the customer message that stands for a reaction. */
+const REACTION_MID = "reaction:";
+const isReaction = (mid?: string) => Boolean(mid?.startsWith(REACTION_MID));
 const isDuplicate = (error: any) => error?.code === 11000;
 
 const preview = (text: string, attachments: Attachment[] = [], products: unknown[] = []) =>
@@ -39,7 +42,7 @@ export const storeEvent = async (event: IncomingEvent) => {
       { _id: conversationId },
       {
         $set: {
-          lastText: preview(text, attachments),
+          lastText: isReaction(mid) ? `Reacted ${text}` : preview(text, attachments),
           ...(from === "page" ? { aiPausedUntil: pauseEnd(), needsHuman: false, humanReason: "" } : {}),
         },
         $max: {
@@ -84,9 +87,9 @@ export const storeReaction = async ({ pageId, psid, mid, emoji, sentAt }: Reacti
     emoji ? { $set: { reaction: emoji } } : { $unset: { reaction: 1 } },
   ).lean();
   if (!on || !emoji) return null;
-  const isLatest = !(await MessengerMessage.exists({ conversationId: conversation._id, sentAt: { $gt: on.sentAt }, mid: { $ne: `reaction:${mid}` } }));
+  const isLatest = !(await MessengerMessage.exists({ conversationId: conversation._id, sentAt: { $gt: on.sentAt }, mid: { $ne: `${REACTION_MID}${mid}` } }));
   if (!wantsAnswer(emoji, on, isLatest)) return null;
-  return storeEvent({ kind: "customer", pageId, psid, mid: `reaction:${mid}`, text: emoji, attachments: [], replyToMid: mid, sentAt });
+  return storeEvent({ kind: "customer", pageId, psid, mid: `${REACTION_MID}${mid}`, text: emoji, attachments: [], replyToMid: mid, sentAt });
 };
 
 /** Saves something we sent. */
@@ -163,6 +166,28 @@ export const aiRepliesLastHour = (conversationId: string) =>
     sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
   });
 
+const MAX_QUOTE = 160;
+
+/** What the inbox shows of the message that another one answers. */
+export const quoteOf = (m: Pick<MessengerMessageDocument, "from" | "adminName" | "text" | "attachments" | "products"> & { _id: unknown }) => ({
+  id: String(m._id),
+  from: m.from,
+  adminName: m.adminName,
+  text: (m.text || m.products.map((p) => p.name).join(", ")).slice(0, MAX_QUOTE),
+  file: m.attachments[0]?.type ?? "",
+  image: m.products[0]?.mainImageUrl || (m.attachments[0]?.type === "image" ? m.attachments[0].url : ""),
+});
+
+/** Adds to each message what it answers, and whether it is a reaction. */
+export const withQuotes = async <T extends { mid?: string; replyToMid?: string }>(conversationId: string, messages: T[]) => {
+  const mids = messages.map((m) => m.replyToMid).filter((mid): mid is string => Boolean(mid));
+  const answered = mids.length ? await MessengerMessage.find({ conversationId, mid: { $in: mids } }).lean() : [];
+  return messages.map((message) => {
+    const to = message.replyToMid && answered.find((m) => m.mid === message.replyToMid);
+    return { ...message, ...(to ? { replyTo: quoteOf(to) } : {}), ...(isReaction(message.mid) ? { isReaction: true } : {}) };
+  });
+};
+
 const cardNote = (products: { id: string; slug: string; name: string; price?: number; discountPrice?: number }[]) =>
   products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug}, ${p.discountPrice || p.price} BDT)`).join("; ");
 
@@ -186,7 +211,7 @@ export const historyFor = async (conversationId: string) => {
       role: m.from === "customer" ? ("user" as const) : ("assistant" as const),
       content: [
         replyNote(m.replyToMid),
-        m.mid?.startsWith("reaction:") ? `[reacted to it with ${m.text}]` : m.text.slice(0, 1000),
+        isReaction(m.mid) ? `[reacted to it with ${m.text}]` : m.text.slice(0, 1000),
         ...(m.heard ? [m.heard] : m.attachments.map((a) => `[${a.type}]`)),
         ...(m.products.length ? [`[cards shown: ${cardNote(m.products)}]`] : []),
         ...(m.reaction ? [`[the customer reacted to this with ${m.reaction}]`] : []),
