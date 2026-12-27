@@ -78,10 +78,12 @@ const fit = (text: string) => (text.length > MAX_CARD_TEXT ? `${text.slice(0, MA
 const imageUrl = (key: string, base: string) =>
   !key || /^https?:\/\//.test(key) ? key : `${base.replace(/\/+$/, "")}/${key.replace(/^\/+/, "")}`;
 
-/** Our own picture with the whole saree in a frame (see cardPicture.ts), or the plain one for an unusual key. */
+/** Our own picture with the whole saree in a square (see cardPicture.ts), or the plain one for an unusual key. */
+/** Meta keeps a picture by its address, so a new design needs a new number. */
+const CARD_DESIGN = 2;
 export const cardImage = (key: string, imageBaseUrl: string, order = false) => {
   const own = /^products\/(\d{10,16})$/.exec(key)?.[1];
-  return own ? `${API_URL}/v1/messenger/card/${own}${order ? "-order" : ""}.jpg` : imageUrl(key, imageBaseUrl);
+  return own ? `${API_URL}/v1/messenger/card/${own}${order ? "-order" : ""}.jpg?v=${CARD_DESIGN}` : imageUrl(key, imageBaseUrl);
 };
 
 /** An order as its card shows it. The amounts are the shop's own, never the model's. */

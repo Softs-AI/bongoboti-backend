@@ -3,27 +3,36 @@ import axios from "axios";
 import path from "path";
 
 /**
- * The picture on a Messenger card: the whole saree in the shop's own frame.
- * Meta crops a tall photo and gives no say over the card's colours, so the
- * picture is the one part that can be designed.
+ * The picture on a Messenger card: the whole photo in a square, as large as it
+ * fits. Meta crops a tall photo, so the sides are filled with the photo's own
+ * blurred background, and its edges fade into it.
  */
 const SIZE = 1000;
-/** Where the frames leave their window. A little larger, so no gap shows. */
-const PHOTO = { left: 136, top: 26, width: 728, height: 910 };
-const FRAMES = path.join(__dirname, "../../assets/messenger");
-/** Cards of the same products go out again and again. About 200 KB each. */
+/** How far the photo's edges fade. */
+const FADE = 60;
+const ORDER_STRIP = { file: path.join(__dirname, "../../assets/messenger/order-strip.webp"), height: 130 };
+/** Cards of the same products go out again and again. About 150 KB each. */
 const MAX_KEPT = 60;
 const kept = new Map<string, Buffer>();
 
 const draw = async (photo: Buffer, order: boolean): Promise<Buffer> => {
-  // Loaded here: if it cannot run on a server, only the frame is missing.
+  // Loaded here: if it cannot run on a server, the plain photo goes out.
   const { default: sharp } = await import("sharp");
-  return sharp({ create: { width: SIZE, height: SIZE, channels: 3, background: "#7a1232" } })
+  const { data, info } = await sharp(photo).rotate().resize(SIZE, SIZE, { fit: "inside" }).toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const edge = FADE / width;
+  const fade = Buffer.from(`<svg width="${width}" height="${height}"><defs><linearGradient id="f"><stop offset="0" stop-opacity="0"/><stop offset="${edge}"/><stop offset="${1 - edge}"/><stop offset="1" stop-opacity="0"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#f)"/></svg>`);
+  const [back, front] = await Promise.all([
+    sharp(data).resize(SIZE, SIZE, { fit: "fill" }).blur(38).toBuffer(),
+    // A photo that is square already has no sides to fade into.
+    width < SIZE ? sharp(data).ensureAlpha().composite([{ input: fade, blend: "dest-in" }]).png().toBuffer() : data,
+  ]);
+  return sharp(back)
     .composite([
-      { input: await sharp(photo).rotate().resize(PHOTO.width, PHOTO.height, { fit: "cover", position: "top" }).toBuffer(), left: PHOTO.left, top: PHOTO.top },
-      { input: path.join(FRAMES, order ? "card-order.webp" : "card-product.webp") },
+      { input: front, left: Math.round((SIZE - width) / 2), top: Math.round((SIZE - height) / 2) },
+      ...(order ? [{ input: ORDER_STRIP.file, left: 0, top: SIZE - ORDER_STRIP.height }] : []),
     ])
-    .jpeg({ quality: 86 })
+    .jpeg({ quality: 88 })
     .toBuffer();
 };
 
