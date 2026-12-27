@@ -13,7 +13,7 @@ import { emailStaff } from "./alerts";
 import { readAttachments } from "./files";
 import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
 import { sendCards, sendFile, sendOrderCard, sendText, sendTyping, splitText } from "./metaApi";
-import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
+import { FAST_MODELS, REPLY_GIVE_UP_MS } from "./models";
 import { planCall } from "../calls/plan";
 import { confirmInChat } from "../calls/queue";
 import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
@@ -201,7 +201,7 @@ const deps: ReplyDeps = {
   async think(conversationId) {
     const [{ connection, conversation }, client, history, orderState, catalogue] = await Promise.all([
       target(conversationId),
-      getGeminiClient(undefined, { backups: FAST_MODELS, timeoutMs: REPLY_TIMEOUT_MS }),
+      getGeminiClient(undefined, { backups: FAST_MODELS, giveUpMs: REPLY_GIVE_UP_MS }),
       historyFor(conversationId),
       orderStateFor(conversationId),
       catalogueOverview(),

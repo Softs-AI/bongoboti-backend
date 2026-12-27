@@ -2,12 +2,12 @@ import axios from "axios";
 import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import { readFileWithGemini } from "../assistant/geminiClient";
 import type { Attachment } from "./events";
-import { FAST_MODELS } from "./models";
+import { FAST_MODELS, PHOTO_MODELS } from "./models";
 import { findInCatalogue, Match } from "./photoMatch";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 3;
-const READ_TIMEOUT_MS = 20_000;
+const READ_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10_000;
 const BUSY_WAIT_MS = 5_000;
 /** Where Meta keeps what customers send. Nothing else is opened. */
@@ -70,7 +70,7 @@ const readOne = async ({ type, url }: Attachment): Promise<string> => {
       await findInCatalogue(file).catch(async () => {
         // Often the models are only busy for a moment. Without the catalogue the picture can still be described.
         await new Promise((resolve) => setTimeout(resolve, BUSY_WAIT_MS));
-        return { description: await readFileWithGemini({ mimeType, data: file }, DESCRIBE, FAST_MODELS, READ_TIMEOUT_MS), close: [] };
+        return { description: await readFileWithGemini({ mimeType, data: file }, DESCRIBE, PHOTO_MODELS, READ_TIMEOUT_MS), close: [] };
       }),
     );
   }

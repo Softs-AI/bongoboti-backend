@@ -20,6 +20,7 @@ import {
 import { priceStatus } from "../assistant/geminiPrices";
 import { loadKeyQuota } from "../assistant/keyQuota";
 import { assistantChatLimiter } from "../assistant/rateLimiter";
+import { wakeAllModels } from "../assistant/modelRace";
 import { GEMINI_MODEL } from "../Config";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 
@@ -85,7 +86,7 @@ const checkModel = async (apiKey: string, model: string, saved: string): Promise
       return {
         notice: limited
           ? `${saved}, but this key's usage limit for ${model} is reached. Dalal Chat will answer with ${backup} meanwhile.`
-          : `${saved}. ${model} is busy right now, so Dalal Chat will answer with ${backup} until it is free.`,
+          : `${saved}. ${model} is slow or busy right now, so Dalal Chat will answer with ${backup} until it is quick again.`,
       };
     }
     if (limited) return { notice: `${saved}, but this key's usage limit is reached for now. Check its quota or billing if this continues.` };
@@ -194,6 +195,7 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
     const check = await checkModel(apiKey, model, "Model saved");
     if ("problem" in check) return fail(res, HttpStatusCode.UnprocessableEntity, check.problem);
     await saveGeminiModel(model);
+    wakeAllModels();
     await addHistory(req, `Gemini model set to ${model}.`);
     return await sendStatus(res, check.notice);
   } catch (error) {
@@ -216,6 +218,19 @@ export const testAssistantConnection: RequestHandler = async (req, res) => {
       return res.status(HttpStatusCode.Ok).json({ success: true, model, durationMs: Date.now() - startedAt });
     } catch (error) {
       const e = failureOf("connection test", error);
+      // Slow, busy or at its limit: the chat goes on with another model, so say which.
+      if (e.status === undefined || e.status >= 500 || e.status === 429) {
+        const backup = await findBackupModel(apiKey, model);
+        if (backup) {
+          const why = e.status === 429 ? "is at its usage limit" : "is slow or busy";
+          return res.status(HttpStatusCode.Ok).json({
+            success: true,
+            model: backup,
+            durationMs: Date.now() - startedAt,
+            notice: `${model} ${why} right now, so Dalal Chat answers with ${backup}.`,
+          });
+        }
+      }
       return fail(res, HttpStatusCode.BadGateway, `${model} did not answer (${label(e)}).`);
     }
   } catch (error) {

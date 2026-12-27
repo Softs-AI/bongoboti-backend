@@ -19,6 +19,18 @@ export const quotaFactsOf = (body: any): QuotaFacts | undefined => {
   return { tier: free ? "free" : "paid", noFreeQuota: /free_tier[^\n]*?limit:\s*0(?![\d.])/i.test(text) };
 };
 
+const HOUR_MS = 60 * 60 * 1000;
+
+/** How long to leave a model alone after a limit error: a zero limit stays, a day's limit lasts, a minute's one is told in seconds. */
+export const limitRestMs = (body: any): number | undefined => {
+  if (quotaFactsOf(body)?.noFreeQuota) return 6 * HOUR_MS;
+  const error = (Array.isArray(body) ? body[0] : body)?.error;
+  const text = `${error?.message ?? ""}\n${JSON.stringify(error?.details ?? "")}`;
+  if (/per_?day/i.test(text)) return HOUR_MS;
+  const seconds = Number(/"retryDelay":"([\d.]+)s"/.exec(text)?.[1]);
+  return seconds > 0 ? Math.min(seconds * 1000 + 1000, HOUR_MS) : undefined;
+};
+
 const quietly = (work: Promise<unknown>) =>
   void work.catch((error: any) => console.error(`assistant: key quota not noted (${error?.name ?? "Error"})`));
 

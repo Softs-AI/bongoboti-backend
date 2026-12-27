@@ -2,7 +2,7 @@ import axios from "axios";
 import path from "path";
 import Product from "../Models/ProductsModel";
 import { FilePart, readFileWithGemini } from "../assistant/geminiClient";
-import { FAST_MODELS } from "./models";
+import { COMPARE_MODELS, PHOTO_MODELS } from "./models";
 
 /**
  * Finds the product in a picture that a customer sent. The model first looks
@@ -17,7 +17,7 @@ const PER_SHEET = 30;
 const MAX_PRODUCTS = 240;
 const MAX_CLOSE = 4;
 const SHEETS_KEPT_MS = 10 * 60 * 1000;
-const LOOK_TIMEOUT_MS = 25_000;
+const LOOK_TIMEOUT_MS = 35_000;
 
 export interface Match {
   description: string;
@@ -112,14 +112,14 @@ export const findInCatalogue = async (photo: Buffer): Promise<Match> => {
   const { default: sharp } = await import("sharp");
   const fit = (data: Buffer, size: number) => sharp(data).rotate().resize(size, size, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 88 }).toBuffer();
   const [{ products, images }, sent] = await Promise.all([loadSheets(), fit(photo, 1000)]);
-  const seen = readJson(await readFileWithGemini([jpeg(sent), ...images.map(jpeg)], LOOK, FAST_MODELS, LOOK_TIMEOUT_MS));
+  const seen = readJson(await readFileWithGemini([jpeg(sent), ...images.map(jpeg)], LOOK, PHOTO_MODELS, LOOK_TIMEOUT_MS));
   const description = typeof seen.description === "string" ? seen.description.trim() : "";
   if (!description) throw new Error("The picture was not described");
   const close = seen.is_product ? pickNumbers(seen.numbers, products) : [];
   if (!close.length) return { description, close };
   try {
     const candidates = await Promise.all(close.map(async (p) => jpeg(await fit(await photoOf(p.mainImageUrl), 700))));
-    const { same } = readJson(await readFileWithGemini([jpeg(sent), ...candidates], COMPARE, FAST_MODELS, LOOK_TIMEOUT_MS));
+    const { same } = readJson(await readFileWithGemini([jpeg(sent), ...candidates], COMPARE, COMPARE_MODELS, LOOK_TIMEOUT_MS));
     return { description, close, same: close[Number(same) - 1] };
   } catch (error: any) {
     // Without the closer look they are only alike.

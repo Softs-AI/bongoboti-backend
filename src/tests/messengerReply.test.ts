@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, isInternal, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
+import { FOREIGN_LETTERS, gaveSalam, isInternal, withoutSalamAnswer, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
@@ -254,6 +254,34 @@ test("the reply keeps to the letters the customer writes in", () => {
   assert.match(lettersOf([user("dam koto?"), user("দাম কত?"), { role: "assistant", content: "ok" }, user("[sticker]")]), /Bangla letters/);
   assert.match(lettersOf([user("দাম কত?"), user("Order this: P1 Red Saree")]), /Bangla letters/);
   assert.equal(lettersOf([user("[photo: a red saree]")]), "");
+});
+
+test("only a salam gets the answer to a salam", async () => {
+  const user = (content: string) => ({ role: "user" as const, content });
+  for (const salam of ["আসসালামু আলাইকুম, শাড়ি আছে?", "Assalamualaikum", "assalamu alaikum apu", "slm vai", "salam", "aslm", "[voice message] আসসালামু আলাইকুম"]) assert.ok(gaveSalam([user(salam)]), salam);
+  for (const none of ["হ্যালো, শাড়ি আছে?", "hello saree ache?", "Hi", "Walaikum assalam", "ওয়ালাইকুম আসসালাম", "[in reply to: Assalamu alaikum] dam koto", "Islampur, Dhaka"]) assert.ok(!gaveSalam([user(none)]), none);
+  assert.ok(!gaveSalam([user("slm"), { role: "assistant", content: "Walaikum assalam!" }, user("saree ache?")]));
+
+  const answer = { content: "ওয়ালাইকুম আসসালাম। হ্যাঁ, শাড়ি আছে।" };
+  const plain = clientOf(answer);
+  assert.equal((await runAgent({ ...base, client: plain.client, history: [user("হ্যালো, শাড়ি আছে?")] })).text, "হ্যাঁ, শাড়ি আছে।");
+  assert.match(plain.seen[0].messages[0].content, /did not give a salam/);
+  const greeted = clientOf(answer);
+  assert.equal((await runAgent({ ...base, client: greeted.client, history: [user("আসসালামু আলাইকুম")] })).text, answer.content);
+  assert.doesNotMatch(greeted.seen[0].messages[0].content, /did not give a salam/);
+});
+
+test("the answer to a salam is taken out whole, in every spelling", () => {
+  for (const [text, rest] of [
+    ["Walaikum assalam! Ji, ache.", "Ji, ache."],
+    ["Wa alaikumus salam apu, ji ache.", "Ji ache."],
+    ["Walaikum as-salam. kemon achen?", "Kemon achen?"],
+    ["ওয়া আলাইকুমুস সালাম আপু! জি আছে।", "জি আছে।"],
+    ["ওয়ালাইকুম আসসালাম 😊", "হ্যালো!"],
+    ["Walaikum assalam!", "Hello!"],
+    ["Assalamu alaikum! Ji, ache.", "Assalamu alaikum! Ji, ache."],
+    ["Ji, ache.", "Ji, ache."],
+  ]) assert.equal(withoutSalamAnswer(text), rest);
 });
 
 test("asking for a person ends the run with the reason", async () => {

@@ -1,8 +1,10 @@
 import axios from "axios";
 import type { OpenAiLike } from "./agentLoop";
-import { loadGeminiKey } from "./geminiKey";
+import { geminiKeyId, loadGeminiKey } from "./geminiKey";
 import { GeminiPrice, priceOf, readyPrices, routedTo } from "./geminiPrices";
-import { loadKeyQuota, noteAnswer, noteQuota, QuotaFacts, quotaFactsOf } from "./keyQuota";
+import { limitRestMs, loadKeyQuota, noteAnswer, noteQuota, QuotaFacts, quotaFactsOf } from "./keyQuota";
+import { DALAL_BACKUPS } from "./modelChoice";
+import { firstAnswer } from "./modelRace";
 import { recordUsage } from "./usage";
 
 /**
@@ -12,17 +14,14 @@ import { recordUsage } from "./usage";
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_URL = `${GEMINI_API}/openai`;
 
-const TIMEOUT_MS = 40_000;
-/** Asked in this order when the wanted model is overloaded or at its usage limit. */
-const BACKUP_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
-/** Every model is asked once, then the overloaded ones once more after a short wait. */
-const ROUNDS = 2;
-const ROUND_WAIT_MS = 2_000;
-/** No new request starts after this long: the admin is waiting for the reply. */
-const GIVE_UP_AFTER_MS = 60_000;
-/** A model that could not answer is asked last for this long. */
-const BUSY_FOR_MS = 120_000;
+/** A silent model gets a quicker one beside it after this long. */
+const HEDGE_MS = 4_000;
+const GIVE_UP_MS = 45_000;
+/** Big pictures take any model longer. */
+const FILE_HEDGE_MS = 9_000;
 const CHECK_TIMEOUT_MS = 15_000;
+/** A model that needs longer for one word is too slow to chat with. */
+const TRY_TIMEOUT_MS = 8_000;
 
 /** Carries only what kind of failure it was: never the key or the request. */
 export class GeminiError extends Error {
@@ -34,6 +33,9 @@ export class GeminiError extends Error {
 
   /** What a limit error says about the key. */
   quota?: QuotaFacts;
+
+  /** How long a used-up limit lasts. */
+  restMs?: number;
 
   constructor(status?: number, code?: string, reason?: string) {
     super("Gemini request failed");
@@ -53,7 +55,10 @@ const toGeminiError = (error: any) => {
     error?.code,
     typeof word === "string" && /^[A-Z_]{1,40}$/.test(word) ? word : undefined,
   );
-  if (failure.status === 429) failure.quota = quotaFactsOf(body);
+  if (failure.status === 429) {
+    failure.quota = quotaFactsOf(body);
+    failure.restMs = limitRestMs(body);
+  }
   return failure;
 };
 
@@ -62,70 +67,46 @@ const authHeaders = (apiKey: string) => ({
   "Content-Type": "application/json",
 });
 
-/** Overload, or no answer at all: the same model may answer a moment later. */
-const isTemporary = (status?: number) => status === undefined || status >= 500;
-
-const busyUntil = new Map<string, number>();
-const isBusy = (model: string) => (busyUntil.get(model) ?? 0) > Date.now();
-
-/** The wanted model and its backups, the ones known to be overloaded last. */
-const modelOrder = (wanted: string, backups: string[]) => {
-  const models = [wanted, ...backups.filter((m) => m !== wanted)];
-  return [...models.filter((m) => !isBusy(m)), ...models.filter(isBusy)];
-};
+const timedOut = () => new GeminiError(undefined, "ECONNABORTED");
 
 interface ClientOptions {
+  /** Asked in this order when the wanted model is slow, overloaded or at its usage limit. */
   backups?: string[];
-  timeoutMs?: number;
+  giveUpMs?: number;
 }
 
 export const createGeminiClient = (
   apiKey: string,
   userId?: string,
-  { backups = BACKUP_MODELS, timeoutMs = TIMEOUT_MS }: ClientOptions = {},
+  { backups = DALAL_BACKUPS, giveUpMs = GIVE_UP_MS }: ClientOptions = {},
 ): OpenAiLike => ({
   chat: {
     completions: {
-      async create(args: any) {
-        const startedAt = Date.now();
-        let failure: GeminiError | undefined;
-        const outOfQuota = new Set<string>();
-        let overloaded = false;
-        for (let round = 1; round <= ROUNDS; round++) {
-          if (round > 1 && !overloaded) break;
-          if (round > 1) await new Promise((resolve) => setTimeout(resolve, ROUND_WAIT_MS));
-          for (const model of modelOrder(args.model, backups)) {
-            if (outOfQuota.has(model)) continue;
-            if (failure && Date.now() - startedAt > GIVE_UP_AFTER_MS) throw failure;
-            const callAt = Date.now();
+      create: (args: any) =>
+        firstAnswer(
+          [args.model, ...backups],
+          async (model, signal) => {
+            const startedAt = Date.now();
             try {
               const { data } = await axios.post(
                 `${GEMINI_URL}/chat/completions`,
                 { ...args, model },
-                { timeout: timeoutMs, headers: authHeaders(apiKey) },
+                { timeout: giveUpMs, signal, headers: authHeaders(apiKey) },
               );
-              busyUntil.delete(model);
               noteAnswer(apiKey, model);
-              recordUsage({ kind: "chat", userId, model, startedAt: callAt, usage: data?.usage });
+              recordUsage({ kind: "chat", userId, model, startedAt, usage: data?.usage });
               return data;
             } catch (error: any) {
-              const e = toGeminiError(error);
-              recordUsage({ kind: "chat", userId, model, startedAt: callAt, failure: e });
+              // Stopped because another model was quicker: for the usage page that is no answer in time.
+              const e = signal.aborted ? timedOut() : toGeminiError(error);
+              recordUsage({ kind: "chat", userId, model, startedAt, failure: e });
               if (e.quota) noteQuota(apiKey, model, e.quota);
-              // Limits are counted per model, so another one may still answer.
-              if (e.status === 429) outOfQuota.add(model);
-              if (isTemporary(e.status)) overloaded = true;
-              const temporary = isTemporary(e.status) || e.status === 429;
-              if (temporary) busyUntil.set(model, Date.now() + BUSY_FOR_MS);
-              console.error(`assistant: ${model} failed status=${e.status ?? "none"} reason=${e.reason ?? "none"}`);
-              // The wanted model's own answer says best what is wrong.
-              if (model === args.model || !failure) failure = e;
-              if (model === args.model && !temporary) throw e;
+              console.error(`assistant: ${model} failed status=${e.status ?? "none"} reason=${e.reason ?? e.code ?? "none"}`);
+              throw e;
             }
-          }
-        }
-        throw failure;
-      },
+          },
+          { scope: geminiKeyId(apiKey), hedgeMs: HEDGE_MS, giveUpMs, timedOut },
+        ),
     },
   },
 });
@@ -216,7 +197,7 @@ export const tryGeminiModel = async (apiKey: string, model: string) => {
     const { data } = await axios.post(
       `${GEMINI_URL}/chat/completions`,
       { model, messages: [{ role: "user", content: "Reply with OK." }], tools: [TRY_TOOL] },
-      { timeout: CHECK_TIMEOUT_MS, headers: authHeaders(apiKey) },
+      { timeout: TRY_TIMEOUT_MS, headers: authHeaders(apiKey) },
     );
     recordUsage({ kind: "check", model, startedAt, usage: data?.usage });
     noteAnswer(apiKey, model);
@@ -230,7 +211,7 @@ export const tryGeminiModel = async (apiKey: string, model: string) => {
 
 /** The first backup model that answers, or null when none does. */
 export const findBackupModel = async (apiKey: string, wanted: string): Promise<string | null> => {
-  for (const model of BACKUP_MODELS.filter((m) => m !== wanted)) {
+  for (const model of DALAL_BACKUPS.filter((m) => m !== wanted)) {
     try {
       await tryGeminiModel(apiKey, model);
       return model;
@@ -257,29 +238,37 @@ export const readFileWithGemini = async (
   files: FilePart | FilePart[],
   instruction: string,
   models: string[],
-  timeoutMs: number,
+  giveUpMs: number,
 ): Promise<string> => {
   const apiKey = await loadGeminiKey();
-  let failure = new GeminiError();
-  if (!apiKey) throw failure;
-  for (const model of models) {
-    const startedAt = Date.now();
-    try {
-      const { data } = await axios.post(
-        `${GEMINI_API}/models/${model}:generateContent`,
-        {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: instruction },
-                ...[files].flat().map((file) => ({ inline_data: { mime_type: file.mimeType, data: file.data.toString("base64") } })),
-              ],
-            },
-          ],
-        },
-        { timeout: timeoutMs, headers: { "x-goog-api-key": apiKey } },
-      );
+  if (!apiKey) throw new GeminiError();
+  const contents = [
+    {
+      role: "user",
+      parts: [
+        { text: instruction },
+        ...[files].flat().map((file) => ({ inline_data: { mime_type: file.mimeType, data: file.data.toString("base64") } })),
+      ],
+    },
+  ];
+  return firstAnswer(
+    models,
+    async (model, signal) => {
+      const startedAt = Date.now();
+      let data: any;
+      try {
+        ({ data } = await axios.post(
+          `${GEMINI_API}/models/${model}:generateContent`,
+          { contents },
+          { timeout: giveUpMs, signal, headers: { "x-goog-api-key": apiKey } },
+        ));
+      } catch (error) {
+        const e = signal.aborted ? timedOut() : toGeminiError(error);
+        recordUsage({ kind: "chat", model, startedAt, failure: e });
+        if (e.quota) noteQuota(apiKey, model, e.quota);
+        console.error(`messenger: ${model} could not read a file status=${e.status ?? "none"}`);
+        throw e;
+      }
       const used = data?.usageMetadata;
       recordUsage({
         kind: "chat",
@@ -289,12 +278,14 @@ export const readFileWithGemini = async (
       });
       const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
       const text = parts.filter((p) => !p?.thought).map((p) => p?.text ?? "").join("").trim();
-      if (text) return text;
-    } catch (error) {
-      failure = toGeminiError(error);
-      recordUsage({ kind: "chat", model, startedAt, failure });
-      console.error(`messenger: ${model} could not read a file status=${failure.status ?? "none"}`);
-    }
-  }
-  throw failure;
+      if (!text) {
+        // Another model may find words. This one is not at fault, so it does not rest.
+        const e = new GeminiError(undefined, "EMPTY");
+        e.restMs = 0;
+        throw e;
+      }
+      return text;
+    },
+    { scope: geminiKeyId(apiKey), hedgeMs: FILE_HEDGE_MS, giveUpMs, timedOut },
+  );
 };
