@@ -226,6 +226,11 @@ const TOOLS = [
   }, ["reason"]),
 ];
 
+const TOOL_NAME = new RegExp(`\\b(?:${TOOLS.map((t) => t.function.name).join("|")})\\b`);
+
+/** A tool call or one of our notes, written out as if it were the reply. The model sometimes copies their form. */
+export const isInternal = (text: string): boolean => TOOL_NAME.test(text) || /\[[^\]]*\]/.test(text);
+
 const parse = (raw: unknown): any => {
   try {
     return JSON.parse(String(raw || "{}")) ?? {};
@@ -291,8 +296,10 @@ export const runAgent = async (args: {
   };
 
   const latin = lettersOf(history).includes("Latin letters only");
-  const isForeign = (word: string) => FOREIGN_LETTERS.test(word) || (latin && /[\u0980-\u09ff]/.test(word));
+  // The taka sign is fine in both.
+  const isForeign = (word: string) => FOREIGN_LETTERS.test(word) || (latin && /[\u0980-\u09ff]/.test(word.replace(/৳/g, "")));
   let corrections = 0;
+  let internals = 0;
   let told = Boolean(args.askedTeam);
   let toldAgain = false;
   let searched = false;
@@ -303,6 +310,13 @@ export const runAgent = async (args: {
     const calls: any[] = message?.tool_calls ?? [];
     if (!calls.length) {
       const text = String(message?.content ?? "").trim();
+      if (isInternal(text)) {
+        // Never sent. The caller asks once more from the start.
+        if (++internals > 2 || round === MAX_ROUNDS - 1) throw new Error("The model wrote a tool call as text");
+        // Its text is left out: with it in sight the model repeats the form.
+        messages.push({ role: "user", content: "[Nothing was sent: you wrote a tool call or a note in square brackets as text. If you need a tool, call it as a function. Then write only the words for the customer.]" });
+        continue;
+      }
       const strange = strangeCodes(text, orderNumbers);
       const foreign = text.split(/\s+/).filter(isForeign);
       if (((strange.length && !corrections) || (foreign.length && corrections < 2)) && round < MAX_ROUNDS - 1) {

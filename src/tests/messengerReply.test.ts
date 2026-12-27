@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
+import { FOREIGN_LETTERS, isInternal, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
@@ -183,6 +183,16 @@ test("a reply that points at products does not go out without their cards", asyn
   // Nothing to point at: the answer stands.
   const plain = clientOf(search, { content: "Ji, stock-e ache" });
   assert.equal((await runAgent({ ...base, client: plain.client })).text, "Ji, stock-e ache");
+});
+
+test("a tool call or a note written as text never reaches the customer", async () => {
+  const leak = { content: "[search_products{query:Navy Blue Silk Saree with Zari Border}]" };
+  const { client } = clientOf(leak, { content: "Etar dam ৳3,490" });
+  assert.equal((await runAgent({ ...base, client })).text, "Etar dam ৳3,490");
+  const stubborn = clientOf(leak, leak, leak);
+  await assert.rejects(runAgent({ ...base, client: stubborn.client }), /tool call as text/);
+  for (const bad of ["show_products(A)", "[cards shown: Red one]", "Ei je [photo sent: border]"]) assert.ok(isInternal(bad));
+  assert.equal(isInternal("Ei saree ta (navy blue) ৳3,490, stock-e ache."), false);
 });
 
 test("a saved order goes out as a card before the text", async () => {
