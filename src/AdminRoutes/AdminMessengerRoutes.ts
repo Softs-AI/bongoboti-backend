@@ -17,6 +17,14 @@ import {
   updateConversation,
   validConversationId,
 } from "../AdminControllers/AdminMessengerController";
+import {
+  getKnowledge,
+  knowledgeRolesOnly,
+  listKnowledge,
+  saveKnowledge,
+  uploadKnowledgePhoto,
+  validProductId,
+} from "../AdminControllers/AdminProductKnowledgeController";
 import AdminVerify from "../Middleware/adminVerify";
 import SuperAdminVerify from "../Middleware/superAdminVerify";
 import TokenVerify from "../Middleware/TokenVerify";
@@ -40,6 +48,12 @@ router.post(
 );
 router.post("/conversations/:id/read", one, markConversationRead);
 router.patch("/conversations/:id", one, updateConversation);
+
+const knowledge = [TokenVerify, AdminVerify, knowledgeRolesOnly];
+router.get("/knowledge", knowledge, listKnowledge);
+router.post("/knowledge/photo", knowledge, express.raw({ type: ["image/jpeg", "image/png"], limit: "8mb" }), uploadKnowledgePhoto);
+router.get("/knowledge/:productId", knowledge, validProductId, getKnowledge);
+router.put("/knowledge/:productId", knowledge, validProductId, saveKnowledge);
 
 router.get("/settings", TokenVerify, SuperAdminVerify, getMessengerSettings);
 router.put("/settings", TokenVerify, SuperAdminVerify, saveMessengerSettings);

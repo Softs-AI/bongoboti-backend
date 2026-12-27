@@ -3,7 +3,7 @@ import { customSocketIo } from "..";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import { getGeminiClient } from "../assistant/geminiClient";
 import { createAdminNotification } from "../Utils/AdminNotifications";
-import { Card, getProductDetails, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
+import { Card, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
 import { getAttributes } from "../Utils/attributeStore";
 import { callSettings } from "../calls/settings";
 import { withTimeout } from "../Utils/withTimeout";
@@ -11,6 +11,7 @@ import { bullRedisConnection } from "../workers/redisConnection";
 import { runAgent } from "./agent";
 import { emailStaff } from "./alerts";
 import { readAttachments } from "./files";
+import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
 import { sendCards, sendFile, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
 import { planCall } from "../calls/plan";
@@ -18,7 +19,7 @@ import { confirmInChat } from "../calls/queue";
 import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { alertEmailsOr, loadConnection } from "./settings";
-import { aiRepliesLastHour, historyFor, markAnswered, storeOutgoing, unansweredMessages } from "./store";
+import { aiRepliesLastHour, forgottenConversations, historyFor, markAnswered, storeOutgoing, unansweredMessages } from "./store";
 
 const QUEUE = "messenger-replies";
 /** Customers often send one thought as several messages. */
@@ -37,14 +38,14 @@ export const queueReply = async (job: ReplyJob, pausedUntil?: Date): Promise<voi
   await withTimeout(queue.add("reply", job, { jobId: job.messageId, delay }), "Redis is not reachable");
 };
 
-/** For when AI is turned on again: the customer may be waiting already. */
-export const answerWaiting = async (conversationId: string): Promise<void> => {
+/** For when AI is turned on again: the customer may be waiting already. The same `attempt` is queued only once. */
+export const answerWaiting = async (conversationId: string, attempt = String(Date.now())): Promise<void> => {
   const waiting = await unansweredMessages(conversationId);
   const last = waiting[waiting.length - 1];
   if (!last) return;
   const job: ReplyJob = { conversationId, messageId: last.id };
   // An id of its own: the message's first job may still be on record.
-  await withTimeout(queue.add("reply", job, { jobId: `${last.id}-${Date.now()}` }), "Redis is not reachable");
+  await withTimeout(queue.add("reply", job, { jobId: `${last.id}-${attempt}` }), "Redis is not reachable");
 };
 
 /** The socket has no login, so it says only that something changed. */
@@ -167,8 +168,27 @@ const deps: ReplyDeps = {
   sendText: (id, text) => sendAndStoreText(id, text, { from: "ai" }),
   async sendCards(conversationId, products) {
     const { connection, conversation } = await target(conversationId);
-    const mid = await sendCards(connection, conversation.psid, products);
-    await storeOutgoing({ conversationId, mid, from: "ai", products });
+    // One message each: phones show only the first card of a carousel, and many customers never swipe.
+    for (const [i, product] of products.entries()) {
+      try {
+        const mid = await sendCards(connection, conversation.psid, [product]);
+        await storeOutgoing({ conversationId, mid, from: "ai", products: [product] });
+      } catch (error: any) {
+        if (!i) throw error;
+        // The customer has some to choose from, so the reply goes on.
+        console.error(`messenger: ${products.length - i} of ${products.length} cards not sent (${error?.name ?? "Error"})`);
+        break;
+      }
+    }
+    pingInbox();
+  },
+  async sendPhotos(conversationId, photos) {
+    const { connection, conversation } = await target(conversationId);
+    for (const { key, note } of photos) {
+      const mimeType = key.endsWith(".png") ? "image/png" : "image/jpeg";
+      const mid = await sendFile(connection, conversation.psid, { type: "image", mimeType, name: key.split("/").pop() ?? "photo", data: await loadPhoto(key) });
+      await storeOutgoing({ conversationId, mid, from: "ai", attachments: [{ type: "image", url: key }], heard: `[photo sent: ${note || "the product"}]` });
+    }
     pingInbox();
   },
   async think(conversationId) {
@@ -181,6 +201,7 @@ const deps: ReplyDeps = {
     ]);
     if (!client) throw new Error("No Gemini key is saved");
     const known = new Map<string, Card>();
+    const photos = new Map<string, Photo[]>();
     return runAgent({
       client,
       model: FAST_MODELS[0],
@@ -191,8 +212,9 @@ const deps: ReplyDeps = {
       catalogue,
       askedTeam: conversation.needsHuman ? conversation.humanReason : "",
       tools: {
-        search: (query) => searchOrBrowse(query, known),
-        details: (slug) => getProductDetails(slug, known),
+        search: (query, maxPrice) => searchOrBrowse(query, known, maxPrice),
+        details: (slug) => detailsWithKnowledge(slug, known, photos),
+        photos: (productId, numbers) => pickPhotos(productId, numbers, photos),
         show: (ids) => pickShown(ids, known),
         quote: quoteOrder,
         confirm: () => confirmInChat(draftSessionId(conversationId)),
@@ -220,7 +242,20 @@ const deps: ReplyDeps = {
   },
 };
 
+const RESCUE_EVERY_MS = 60 * 1000;
+
+/** Nobody may be left without an answer, whatever happened to their job. */
+const rescueForgotten = async () => {
+  try {
+    if (!(await loadConnection())?.aiEnabled) return;
+    for (const { conversationId, attempt } of await forgottenConversations()) await answerWaiting(conversationId, `again-${attempt}`);
+  } catch (error: any) {
+    console.error(`messenger: could not look for waiting customers (${error?.name ?? "Error"})`);
+  }
+};
+
 export const startMessengerWorker = () => {
+  setInterval(() => void rescueForgotten(), RESCUE_EVERY_MS).unref();
   const worker = new Worker(QUEUE, (job) => answerConversation(job.data as ReplyJob, deps), {
     connection: bullRedisConnection,
     concurrency: 5,
