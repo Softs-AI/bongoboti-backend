@@ -195,6 +195,14 @@ test("a tool call or a note written as text never reaches the customer", async (
   assert.equal(isInternal("Ei saree ta (navy blue) ৳3,490, stock-e ache."), false);
 });
 
+test("a picture of our own product is answered with its card", async () => {
+  const history = [{ role: "user" as const, content: "[photo: A saree SAME AS OUR PRODUCT: Red one (id A, slug red)]" }];
+  const words = { content: "Etar dam ৳3,490" };
+  const { client } = clientOf(words, { content: null, tool_calls: [callOf("show_products", { product_ids: ["A"] })] }, words);
+  const reply = await runAgent({ ...base, client, history });
+  assert.deepEqual([reply.cards.length, reply.text], [1, "Etar dam ৳3,490"]);
+});
+
 test("a saved order goes out as a card before the text", async () => {
   const order = { products: [], lines: [{ name: "Saree", quantity: 1 }], total: 4010, delivery: 120 };
   const { client } = clientOf({ content: null, tool_calls: [callOf("save_order_draft", {})] }, { content: "Naam Rima" });

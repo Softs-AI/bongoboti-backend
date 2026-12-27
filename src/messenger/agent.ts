@@ -304,6 +304,8 @@ export const runAgent = async (args: {
   let toldAgain = false;
   let searched = false;
   let askedForCards = false;
+  // They sent a picture of one of our products, so its card belongs in the reply.
+  const sentOurs = history.slice(history.map((m) => m.role).lastIndexOf("assistant") + 1).some((m) => /^\[photo: .*SAME AS OUR PRODUCT/ms.test(m.content));
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const answer = await client.chat.completions.create({ model, messages, tools: TOOLS });
     const message = answer?.choices?.[0]?.message;
@@ -332,6 +334,11 @@ export const runAgent = async (args: {
       if (searched && !askedForCards && !cards.size && !photos.size && !order && POINTS_AT.test(text) && round < MAX_ROUNDS - 1) {
         askedForCards = true;
         messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: it points at products, but you sent no card or photo, so the customer sees nothing. Call show_products with the ids from your search (or show_photos), then write the reply again.]" });
+        continue;
+      }
+      if (sentOurs && !askedForCards && !cards.size && !photos.size && !order && round < MAX_ROUNDS - 1) {
+        askedForCards = true;
+        messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: the customer's picture shows one of our products. Call get_product_details with its slug and show_products with its id, then write the reply again, with its price.]" });
         continue;
       }
       const problem = teamProblem(text, told);
