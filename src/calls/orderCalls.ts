@@ -3,8 +3,8 @@ import Order from "../Models/OrderModel";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
 import { CallEngineError, placeCall } from "./engine";
-import { addJob, autoCallLimit, RETRY_AFTER_MS } from "./plan";
-import { ACTIVE_STATUSES, isMissed, spokenItems, whyNotCallOrder } from "./rules";
+import { addJob, autoCallLimit, planCheck, RETRY_AFTER_MS } from "./plan";
+import { ACTIVE_STATUSES, isMissed, NOT_SENT, spokenItems, whyNotCallOrder } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
 /** Calls about placed orders. A yes confirms the order; cancelling it stays with staff. */
@@ -48,6 +48,7 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
     { timestamps: false },
   );
   if (!claimed) return "A call to this customer is on its way already.";
+  await planCheck(ref);
   try {
     await placeCall(engineKey, {
       phone,
@@ -60,6 +61,12 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
       agent_gender: settings.voice,
       gemini_api_key: geminiKey,
     });
+    // Unless the engine has reported further already.
+    await Order.updateOne(
+      { _id: order._id, "confirmationCall.ref": ref, "confirmationCall.status": "STARTING" },
+      { $set: { "confirmationCall.status": "PENDING" } },
+      { timestamps: false },
+    );
     return null;
   } catch (error: any) {
     const problem = error instanceof CallEngineError ? error.message : "The call could not be placed.";
@@ -72,6 +79,18 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
     if (!byStaff) await tellPanel(order, "Confirmation call failed", problem, "warning");
     return problem;
   }
+};
+
+/** Places a call again that never left this server. */
+export const recoverOrderCall = async (ref: string): Promise<void> => {
+  const order: any = await Order.findOneAndUpdate(
+    { "confirmationCall.ref": ref, "confirmationCall.status": "STARTING" },
+    { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": NOT_SENT } },
+    { timestamps: false },
+  ).lean();
+  if (!order) return;
+  const problem = await callAboutPlacedOrder(String(order._id), true);
+  if (problem) await tellPanel(order, "Confirmation call failed", problem, "warning");
 };
 
 /** A status from the call engine about a placed order. Repeats and late ones change nothing. */

@@ -106,3 +106,17 @@ test("a confirmed draft becomes the order the customer agreed to, or none", () =
   assert.match((orderFromDraft({ totalAmount: 2750, products: [p({ isAvailable: false })] }) as any).problem, /out of stock/);
   assert.match((orderFromDraft({ totalAmount: 2750, products: [{ quantity: 1, productDetails: null }] }) as any).problem, /deleted/);
 });
+
+test("a call that got no further may be placed again: soon when it never left the server", () => {
+  const order = (status: string, minutes: number) => ({
+    orderStatus: "Pending",
+    dueAmount: 100,
+    confirmationCall: { ref: "r", status, attempts: 1, at: new Date(Date.now() - minutes * 60_000) },
+  });
+  const blocked = "A call to this customer is on its way already.";
+  assert.equal(whyNotCallOrder(order("STARTING", 1), true), blocked);
+  assert.equal(whyNotCallOrder(order("STARTING", 3), true), null);
+  assert.equal(whyNotCallOrder(order("PENDING", 15), true), blocked);
+  assert.equal(whyNotCallOrder(order("RINGING", 5), true), blocked);
+  assert.equal(whyNotCallOrder(order("RINGING", 7), true), null);
+});

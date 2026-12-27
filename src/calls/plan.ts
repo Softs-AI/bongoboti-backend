@@ -20,10 +20,18 @@ const queue = new Queue(QUEUE, {
 export type CallJob =
   /** updatedAt: the draft's last change when this was planned; a later change plans its own. */
   | { sessionId: string; updatedAt: number }
-  | { orderId: string };
+  | { orderId: string }
+  /** Looks whether this call went out. */
+  | { checkRef: string };
 
 export const addJob = (job: CallJob, delay: number) =>
   withTimeout(queue.add("call", job, { delay }), "Redis is not reachable");
+
+/** Longer than the call engine takes to answer and to make the voice. */
+const CHECK_AFTER_MS = 90 * 1000;
+
+/** A restart of this server right after the claim would leave the call unplaced, so somebody looks later. */
+export const planCheck = (ref: string) => addJob({ checkRef: ref }, CHECK_AFTER_MS).catch(() => undefined);
 
 /** Plans the call for a draft that was just saved. Returns whether one is planned. */
 export const planCall = async (sessionId: string): Promise<boolean> => {
