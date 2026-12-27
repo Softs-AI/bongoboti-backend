@@ -29,6 +29,13 @@ export interface ReactionEvent {
   sentAt: Date;
 }
 
+/** The customer opened the chat: everything sent until then is seen. */
+export interface ReadEvent {
+  pageId: string;
+  psid: string;
+  sentAt: Date;
+}
+
 export const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Meta takes ordinary replies for 24 hours after the customer last wrote. */
@@ -92,6 +99,13 @@ const readReaction = (event: any): ReactionEvent | null => {
   return { pageId, psid, mid, emoji: action === "react" ? text(emoji).slice(0, 16) || EMOJI[text(reaction)] || "👍" : "", sentAt: new Date(at) };
 };
 
+const readSeen = (event: any): ReadEvent | null => {
+  const [psid, pageId] = [text(event?.sender?.id), text(event?.recipient?.id)];
+  // Not the watermark: that is Meta's time of our last message, a moment before we saved it.
+  const at = Number(event?.timestamp) || Number(event?.read?.watermark);
+  return event?.read && psid && pageId && Number.isFinite(at) && at > 0 ? { pageId, psid, sentAt: new Date(at) } : null;
+};
+
 const readAll = <T extends { sentAt: Date }>(body: any, read: (event: any) => T | null): T[] =>
   body?.object !== "page"
     ? []
@@ -102,4 +116,5 @@ const readAll = <T extends { sentAt: Date }>(body: any, read: (event: any) => T 
 
 /** The messages in a webhook call, oldest first. Receipts and reactions are left out. */
 export const readEvents = (body: any): IncomingEvent[] => readAll(body, readOne);
+export const readReads = (body: any): ReadEvent[] => readAll(body, readSeen);
 export const readReactions = (body: any): ReactionEvent[] => readAll(body, readReaction);

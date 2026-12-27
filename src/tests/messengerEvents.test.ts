@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canReply, readEvents, readReactions } from "../messenger/events";
+import { canReply, readEvents, readReactions, readReads } from "../messenger/events";
 import { wantsAnswer } from "../messenger/store";
 
 const page = (...messaging: any[]) => ({ object: "page", entry: [{ id: "P", messaging }] });
@@ -60,6 +60,11 @@ test("a reaction is read, with its message, and so is taking it off", () => {
   assert.equal(react({ action: "react", reaction: "dislike" }).emoji, "👎");
   assert.equal(react({ action: "unreact", reaction: "love", emoji: "❤️" }).emoji, "");
   assert.deepEqual(readReactions(page(from({ message: { mid: "m", text: "x" } }), from({ reaction: {} }), null)), []);
+});
+
+test("opening the chat is read as seen, nothing else is", () => {
+  assert.deepEqual(readReads(page(from({ read: { watermark: 900 } }))), [{ pageId: "P", psid: "C", sentAt: new Date(1000) }]);
+  assert.deepEqual(readReads(page(from({ delivery: { watermark: 900 } }), from({ message: { mid: "m", text: "x" } }), null)), []);
 });
 
 test("only a reaction that says something is answered", () => {

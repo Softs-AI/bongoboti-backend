@@ -1,7 +1,7 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage, { MessengerMessageDocument } from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
-import { Attachment, IncomingEvent, REPLY_WINDOW_MS, ReactionEvent } from "./events";
+import { Attachment, IncomingEvent, ReactionEvent, ReadEvent, REPLY_WINDOW_MS } from "./events";
 
 const HISTORY = 40;
 const PREVIEW_CHARS = 200;
@@ -90,6 +90,10 @@ export const storeReaction = async ({ pageId, psid, mid, emoji, sentAt }: Reacti
   const isLatest = !(await MessengerMessage.exists({ conversationId: conversation._id, sentAt: { $gt: on.sentAt }, mid: { $ne: `${REACTION_MID}${mid}` } }));
   if (!wantsAnswer(emoji, on, isLatest)) return null;
   return storeEvent({ kind: "customer", pageId, psid, mid: `${REACTION_MID}${mid}`, text: emoji, attachments: [], replyToMid: mid, sentAt });
+};
+
+export const storeRead = async ({ pageId, psid, sentAt }: ReadEvent) => {
+  await MessengerConversation.updateOne({ pageId, psid }, { $max: { customerReadAt: sentAt } });
 };
 
 /** Saves something we sent. */

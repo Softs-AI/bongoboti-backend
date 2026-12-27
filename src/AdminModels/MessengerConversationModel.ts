@@ -18,6 +18,8 @@ export interface MessengerConversationDocument extends Document {
   lastMessageAt: Date;
   /** Replies are possible for 24 hours after this. */
   lastCustomerMessageAt?: Date;
+  /** When the customer last had the chat open. Everything sent before is seen. */
+  customerReadAt?: Date;
   /** Customer messages up to this moment have been dealt with. */
   answeredUpTo?: Date;
   /** When a draft from here last became an order. */
@@ -40,6 +42,7 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     lastText: { type: String, default: "" },
     lastMessageAt: { type: Date, default: Date.now },
     lastCustomerMessageAt: { type: Date },
+    customerReadAt: { type: Date },
     answeredUpTo: { type: Date },
     orderedAt: { type: Date },
     orders: [{ type: Schema.Types.ObjectId, ref: "Order" }],
