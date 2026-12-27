@@ -30,6 +30,7 @@ RUN yarn install --production --frozen-lockfile
 
 # Copy built assets from builder stage
 COPY --from=builder /usr/src/app/dist ./dist
+COPY --from=builder /usr/src/app/assets ./assets
 
 # Run as non-root user
 USER node

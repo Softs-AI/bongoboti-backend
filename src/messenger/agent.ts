@@ -62,6 +62,9 @@ const ABOUT_PRODUCT = /photo|picture|image|saree|sari|weight|colou?r|fabric|silk
 /** "I will find out and tell you", in the three ways customers write. */
 const PROMISE = /(?:jene|khoj|kotha bole|jiggesh).{0,30}jana|jan(?:abo|acchi|iye d[ei])|(?:জেনে|খোঁজ).{0,30}জানা|জানাব|জানাচ্ছি|জানিয়ে দ|(?:find out|check).{0,40}(?:let you know|tell you)/i;
 
+/** "Have a look at these", which means nothing without a card or a photo. */
+const POINTS_AT = /\b(?:dekhun|dekhen|dekhte paren|ei ?gul[ao]|ei koyta|take a look|here are)\b|দেখুন|দেখেন|দেখতে পারেন|এগুলো|এইগুলো|এই কয়টা/i;
+
 /** What is wrong with a reply that is about the shop finding something out, or "". */
 export const teamProblem = (text: string, told: boolean): string =>
   !told && (TEAM_WORD.test(text) || PROMISE.test(text))
@@ -286,6 +289,8 @@ export const runAgent = async (args: {
   let corrections = 0;
   let told = Boolean(args.askedTeam);
   let toldAgain = false;
+  let searched = false;
+  let askedForCards = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const answer = await client.chat.completions.create({ model, messages, tools: TOOLS });
     const message = answer?.choices?.[0]?.message;
@@ -302,6 +307,11 @@ export const runAgent = async (args: {
             ? `[This was not sent: ${strange.join(", ")} is not an order number of this customer. Write the same reply without it, and call products by their names.]`
             : `[This was not sent: ${foreign.slice(0, 10).join(", ")} is in letters of another script. Write the same reply again, with every word in ${latin ? "Latin" : "Bangla"} letters.]`,
         });
+        continue;
+      }
+      if (searched && !askedForCards && !cards.size && !photos.size && !order && POINTS_AT.test(text) && round < MAX_ROUNDS - 1) {
+        askedForCards = true;
+        messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: it points at products, but you sent no card or photo, so the customer sees nothing. Call show_products with the ids from your search (or show_photos), then write the reply again.]" });
         continue;
       }
       const problem = teamProblem(text, told);
@@ -321,6 +331,7 @@ export const runAgent = async (args: {
         return { text: "", cards: [], handover: String(input.reason || "The AI asked for a person").slice(0, 300) };
       }
       const outcome = await run(call.function?.name, input);
+      if (call.function?.name === "search_products") searched = true;
       if (call.function?.name === "tell_team" && !outcome.isError) told = true;
       outcome.shown?.forEach((card) => cards.set(card.id, card));
       messages.push({

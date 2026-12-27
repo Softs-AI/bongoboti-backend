@@ -10,7 +10,8 @@ const MAX_CARD_TEXT = 80;
 /** Comes back in Meta's echo, so our own messages are told apart from staff's. */
 export const OWN_METADATA = "bongoboti";
 export const ORDER_PAYLOAD = "order:";
-const WEBHOOK_URL = `${(process.env.PUBLIC_API_URL || "https://api.bongoboti.com").replace(/\/+$/, "")}/v1/messenger/webhook`;
+const API_URL = (process.env.PUBLIC_API_URL || "https://api.bongoboti.com").replace(/\/+$/, "");
+const WEBHOOK_URL = `${API_URL}/v1/messenger/webhook`;
 const WEBHOOK_FIELDS = "messages,messaging_postbacks,message_echoes";
 
 type PageAccess = { pageId: string; pageToken: string };
@@ -77,10 +78,10 @@ const fit = (text: string) => (text.length > MAX_CARD_TEXT ? `${text.slice(0, MA
 const imageUrl = (key: string, base: string) =>
   !key || /^https?:\/\//.test(key) ? key : `${base.replace(/\/+$/, "")}/${key.replace(/^\/+/, "")}`;
 
-/** The storefront draws the whole saree in a square frame: Messenger crops a tall photo to a strip. */
-export const cardImage = (key: string, storefrontUrl: string, imageBaseUrl: string, order = false) => {
+/** Our own picture with the whole saree in a frame (see cardPicture.ts), or the plain one for an unusual key. */
+export const cardImage = (key: string, imageBaseUrl: string, order = false) => {
   const own = /^products\/(\d{10,16})$/.exec(key)?.[1];
-  return own ? `${storefrontUrl.replace(/\/+$/, "")}/card-image/${own}${order ? "?order=1" : ""}` : imageUrl(key, imageBaseUrl);
+  return own ? `${API_URL}/v1/messenger/card/${own}${order ? "-order" : ""}.jpg` : imageUrl(key, imageBaseUrl);
 };
 
 /** An order as its card shows it. The amounts are the shop's own, never the model's. */
@@ -95,8 +96,8 @@ export interface OrderCard {
 
 const taka = (amount: number) => `৳${Math.round(amount).toLocaleString("en-US")}`;
 
-export const buildOrderCard = (order: OrderCard, bangla: boolean, storefrontUrl: string, imageBaseUrl: string) => {
-  const image = cardImage(order.products[0]?.mainImageUrl ?? "", storefrontUrl, imageBaseUrl, true);
+export const buildOrderCard = (order: OrderCard, bangla: boolean, imageBaseUrl: string) => {
+  const image = cardImage(order.products[0]?.mainImageUrl ?? "", imageBaseUrl, true);
   const items = order.lines.map((l) => `${l.quantity} x ${l.name}`).join(", ");
   const say = bangla
     ? { title: `মোট ${taka(order.total)} (ডেলিভারি ${taka(order.delivery)} সহ)`, buttons: ["সব ঠিক আছে", "ঠিকানা বদলাব", "অর্ডার বদলাব"] }
@@ -127,7 +128,7 @@ export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl
       image_aspect_ratio: "square",
       elements: cards.slice(0, MAX_CARDS).map((card) => {
         const url = `${storefrontUrl.replace(/\/+$/, "")}/product/${encodeURIComponent(card.slug)}`;
-        const image = cardImage(card.mainImageUrl, storefrontUrl, imageBaseUrl);
+        const image = cardImage(card.mainImageUrl, imageBaseUrl);
         return {
           title: fit(card.name),
           subtitle: fit(`৳${Math.round(card.discountPrice || card.price || 0).toLocaleString("en-US")}`),
@@ -184,24 +185,11 @@ const sendSquare = async (c: PageAccess, psid: string, message: { attachment: { 
   }
 };
 
-/** With the plain product photo when the storefront does not draw the framed one, so no card goes out empty. */
-export const withPictures = async <T extends { attachment: { payload: { elements: { image_url?: string }[] } } }>(message: T, photos: string[]): Promise<T> => {
-  await Promise.all(message.attachment.payload.elements.map(async (element, i) => {
-    if (!element.image_url?.includes("/card-image/")) return;
-    const drawn = await axios.head(element.image_url, { timeout: 5000 }).then(({ headers }) => String(headers["content-type"]).startsWith("image/"), () => false);
-    if (drawn) return;
-    const plain = imageUrl(photos[i] ?? "", IMAGE_BASE);
-    if (plain.startsWith("https://")) element.image_url = plain;
-    else delete element.image_url;
-  }));
-  return message;
-};
+export const sendCards = (c: PageAccess, psid: string, cards: Card[]) =>
+  sendSquare(c, psid, buildCarousel(cards, STOREFRONT, IMAGE_BASE));
 
-export const sendCards = async (c: PageAccess, psid: string, cards: Card[]) =>
-  sendSquare(c, psid, await withPictures(buildCarousel(cards, STOREFRONT, IMAGE_BASE), cards.map((card) => card.mainImageUrl)));
-
-export const sendOrderCard = async (c: PageAccess, psid: string, order: OrderCard, bangla: boolean) =>
-  sendSquare(c, psid, await withPictures(buildOrderCard(order, bangla, STOREFRONT, IMAGE_BASE), [order.products[0]?.mainImageUrl ?? ""]));
+export const sendOrderCard = (c: PageAccess, psid: string, order: OrderCard, bangla: boolean) =>
+  sendSquare(c, psid, buildOrderCard(order, bangla, IMAGE_BASE));
 
 /** Only a nicety, so a failure is ignored. */
 export const sendTyping = async (c: PageAccess, psid: string): Promise<void> => {

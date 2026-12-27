@@ -174,6 +174,17 @@ test("a promise to find out is not sent before staff know", async () => {
   assert.deepEqual([asked, reply.text], [["Is Friday open?"], "Ojon ta jene janacchi"]);
 });
 
+test("a reply that points at products does not go out without their cards", async () => {
+  const search = { content: null, tool_calls: [callOf("search_products", { query: "" })] };
+  const words = { content: "Ei teal georgette shari gulo dekhun" };
+  const { client, seen } = clientOf(search, words, { content: null, tool_calls: [callOf("show_products", { product_ids: ["A"] })] }, words);
+  assert.equal((await runAgent({ ...base, client })).cards.length, 1);
+  assert.match(seen[2].messages.at(-1).content, /no card or photo/);
+  // Nothing to point at: the answer stands.
+  const plain = clientOf(search, { content: "Ji, stock-e ache" });
+  assert.equal((await runAgent({ ...base, client: plain.client })).text, "Ji, stock-e ache");
+});
+
 test("a saved order goes out as a card before the text", async () => {
   const order = { products: [], lines: [{ name: "Saree", quantity: 1 }], total: 4010, delivery: 120 };
   const { client } = clientOf({ content: null, tool_calls: [callOf("save_order_draft", {})] }, { content: "Naam Rima" });
