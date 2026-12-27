@@ -3,9 +3,16 @@ import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 
 /** Not over yet. Every other status is a result. */
 export const ACTIVE_STATUSES = ["STARTING", "PENDING", "DIALING", "RINGING", "ANSWERED", "WAITING_FOR_INPUT"];
-/** Past this, a call without a result is taken as lost. */
-export const LOST_AFTER_MS = 20 * 60 * 1000;
+const MINUTE = 60 * 1000;
+/** Past this, a call that got no further is taken as lost. */
+const lostAfter = (status: string) => {
+  // The request to the call engine is answered within 20 seconds.
+  if (status === "STARTING") return 2 * MINUTE;
+  // It may wait there for a free line.
+  return status === "PENDING" ? 20 * MINUTE : 6 * MINUTE;
+};
 export const MAX_CALLS = 3;
+export const NOT_SENT = "The server restarted before the call went out.";
 
 export interface ConfirmationCall {
   /** Our own id of this attempt; the call engine sends it back. */
@@ -31,7 +38,7 @@ export const waitForHours = (now: number, fromHour: number, toHour: number): num
 };
 
 export const isActive = (call: Pick<ConfirmationCall, "status" | "at"> | undefined, now = Date.now()) =>
-  Boolean(call && ACTIVE_STATUSES.includes(call.status) && now - Number(call.at) < LOST_AFTER_MS);
+  Boolean(call && ACTIVE_STATUSES.includes(call.status) && now - Number(call.at) < lostAfter(call.status));
 
 /** A change here is something the customer has not confirmed yet. */
 export const fingerprintOf = (draft: any): string =>

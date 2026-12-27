@@ -11,9 +11,9 @@ import { createAdminNotification } from "../Utils/AdminNotifications";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { CallEngineError, placeCall } from "./engine";
 import { makeOrder } from "./makeOrder";
-import { callAboutPlacedOrder, recordOrderCall } from "./orderCalls";
-import { addJob, autoCallLimit, CallJob, LIMIT_REACHED, QUEUE, startOfToday } from "./plan";
-import { ACTIVE_STATUSES, fingerprintOf, isMissed, mayConfirmInChat, spokenItems, waitForHours, whyNotCall } from "./rules";
+import { callAboutPlacedOrder, recordOrderCall, recoverOrderCall } from "./orderCalls";
+import { addJob, autoCallLimit, CallJob, LIMIT_REACHED, planCheck, QUEUE, startOfToday } from "./plan";
+import { ACTIVE_STATUSES, fingerprintOf, isMissed, mayConfirmInChat, NOT_SENT, spokenItems, waitForHours, whyNotCall } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
 /** The customer is not asked about the address more often than this. */
@@ -136,6 +136,7 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   );
   if (!claimed) return "A call to this customer is on its way already.";
   pingInbox();
+  await planCheck(ref);
   try {
     await placeCall(engineKey, {
       phone: draft.phoneNumber,
@@ -148,6 +149,12 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
       agent_gender: settings.voice,
       gemini_api_key: geminiKey,
     });
+    // Unless the engine has reported further already.
+    await IncompleteOrders.updateOne(
+      { _id: draft._id, "confirmationCall.ref": ref, "confirmationCall.status": "STARTING" },
+      { $set: { "confirmationCall.status": "PENDING" } },
+      { timestamps: false },
+    );
     return null;
   } catch (error: any) {
     const problem = error instanceof CallEngineError ? error.message : "The call could not be placed.";
@@ -170,7 +177,20 @@ const tellLimit = async (limit: number) => {
   });
 };
 
+/** Places a call again that never left this server. */
+const recover = async (ref: string) => {
+  const draft: any = await IncompleteOrders.findOneAndUpdate(
+    { "confirmationCall.ref": ref, "confirmationCall.status": "STARTING" },
+    { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": NOT_SENT } },
+    { timestamps: false },
+  ).lean();
+  if (!draft) return recoverOrderCall(ref);
+  const problem = await callAbout({ _id: String(draft._id) }, true);
+  if (problem) await tellPanel(draft, "Confirmation call failed", `${draft.name} (${draft.phoneNumber}): ${problem}`, "warning");
+};
+
 const runJob = async (job: CallJob) => {
+  if ("checkRef" in job) return recover(job.checkRef);
   const settings = await callSettings();
   const isOrder = "orderId" in job;
   if (!(isOrder ? settings.websiteEnabled : settings.enabled)) return;
