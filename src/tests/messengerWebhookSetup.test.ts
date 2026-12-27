@@ -51,6 +51,6 @@ test("the webhook is given to the app with the app's credentials", async () => {
     object: "page",
     callback_url: "https://api.bongoboti.com/v1/messenger/webhook",
     verify_token: "verify",
-    fields: "messages,messaging_postbacks,message_echoes",
+    fields: "messages,messaging_postbacks,message_echoes,message_reactions",
   });
 });
