@@ -1,4 +1,5 @@
 import { loadGeminiKey } from "../assistant/geminiKey";
+import { noteCallStatus, noteOrderCall } from "../messenger/activity";
 import Order from "../Models/OrderModel";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
@@ -36,7 +37,7 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
   }
   const [engineKey, geminiKey] = await Promise.all([loadEngineKey(), loadGeminiKey()]);
   if (!settings.connected || !engineKey) return "The call engine is not connected. Connect it on the Calls page.";
-  if (!geminiKey) return "Add a Gemini key on the Dalal Chat page first.";
+  if (!geminiKey) return "Add a Gemini key on the Advance AI page first.";
 
   const before = order.confirmationCall;
   const attempts = (before?.attempts ?? 0) + 1;
@@ -48,6 +49,7 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
     { timestamps: false },
   );
   if (!claimed) return "A call to this customer is on its way already.";
+  await noteOrderCall(order._id, ref, !byStaff);
   await planCheck(ref);
   try {
     await placeCall(engineKey, {
@@ -70,6 +72,7 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
     return null;
   } catch (error: any) {
     const problem = error instanceof CallEngineError ? error.message : "The call could not be placed.";
+    await noteCallStatus(ref, "FAILED", problem);
     await Order.updateOne(
       { _id: order._id, "confirmationCall.ref": ref },
       { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": problem } },

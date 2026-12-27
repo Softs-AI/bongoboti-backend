@@ -157,6 +157,21 @@ export const forgottenConversations = async (now = Date.now()) => {
     .filter((c) => c.attempt > 0);
 };
 
+/** Customers who can still be answered and wait for the AI, the latest first. */
+export const waitingConversations = async (now = Date.now()): Promise<string[]> => {
+  const conversations = await MessengerConversation.find({
+    aiOn: true,
+    // While staff are writing the AI keeps out; forgottenConversations looks after these.
+    aiPausedUntil: { $not: { $gt: new Date(now) } },
+    lastCustomerMessageAt: { $gt: new Date(now - REPLY_WINDOW_MS) },
+    $expr: { $gt: ["$lastCustomerMessageAt", { $ifNull: ["$answeredUpTo", new Date(0)] }] },
+  })
+    .sort({ lastCustomerMessageAt: -1 })
+    .select("_id")
+    .lean();
+  return conversations.map((c) => String(c._id));
+};
+
 export const markAnswered = async (conversationId: string, messageId: string) => {
   const message = await MessengerMessage.findById(messageId).select("sentAt").lean();
   if (message) await MessengerConversation.updateOne({ _id: conversationId }, { $max: { answeredUpTo: message.sentAt } });
@@ -169,6 +184,10 @@ export const aiRepliesLastHour = (conversationId: string) =>
     text: { $ne: "" },
     sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
   });
+
+/** Everything the AI sent, each card too. */
+export const aiMessagesLastHour = (conversationId: string) =>
+  MessengerMessage.countDocuments({ conversationId, from: "ai", sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) } });
 
 const MAX_QUOTE = 160;
 

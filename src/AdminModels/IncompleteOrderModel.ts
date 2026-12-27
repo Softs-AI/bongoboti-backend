@@ -46,6 +46,8 @@ const incompleteOrderSchema = new mongoose.Schema(
     /** The order (its fingerprint) that the customer was asked to confirm in Messenger. */
     chatAskedFor: { type: String, required: false },
     /** The automatic call that asks the customer to confirm; see src/calls. */
+    /** When the customer asked to be called. */
+    callAt: { type: Date },
     confirmationCall: {
       ref: { type: String },
       status: { type: String },
@@ -53,6 +55,8 @@ const incompleteOrderSchema = new mongoose.Schema(
       attempts: { type: Number },
       auto: { type: Boolean },
       fingerprint: { type: String },
+      /** When the customer picked up. */
+      answeredAt: { type: Date },
       at: { type: Date },
     },
     products: [

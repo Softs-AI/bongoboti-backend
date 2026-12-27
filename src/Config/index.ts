@@ -37,6 +37,6 @@ export const SMS_PANEL_SENDER_ID = process.env.SMS_PANEL_SENDER_ID!;
 export const POS_BASE_URL = process.env.POS_BASE_URL!;
 export const POS_SHOP_ID = process.env.POS_SHOP_ID!;
 export const POS_API_KEY = process.env.POS_API_KEY!;
-// Dalal Chat (the agent in the admin panel). Server-side only.
+// Advance AI (the agent in the admin panel). Server-side only.
 export const GEMINI_API_KEY = (process.env.GEMINI_API_KEY ?? "").trim();
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL ?? "").trim() || "gemini-3.8-flash";

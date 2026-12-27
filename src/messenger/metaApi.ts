@@ -20,20 +20,42 @@ type PageAccess = { pageId: string; pageToken: string };
 export class MetaApiError extends Error {
   status?: number;
   code?: number;
+  subcode?: number;
+  /** How long until Meta takes messages again, when it says so. */
+  retryInMs?: number;
 
-  constructor(message: string, status?: number, code?: number) {
+  constructor(message: string, status?: number, code?: number, subcode?: number) {
     super(message);
     this.name = "MetaApiError";
     this.status = status;
     this.code = code;
+    this.subcode = subcode;
     Object.setPrototypeOf(this, MetaApiError.prototype);
   }
 }
 
+/** Meta tells the minutes left in a header, for each kind of limit. */
+export const waitToldBy = (header: unknown): number | undefined => {
+  try {
+    const limits: any[] = Object.values(JSON.parse(String(header))).flat();
+    const minutes = limits
+      .filter((limit) => limit?.type === "messenger" || limit?.type === "pages")
+      .map((limit) => Number(limit.estimated_time_to_regain_access) || 0);
+    const longest = Math.max(0, ...minutes);
+    return longest ? longest * 60 * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const toMetaError = (error: any) => {
   const said = error?.response?.data?.error;
-  const text = typeof said?.message === "string" ? said.message.slice(0, 300) : "Meta did not answer";
-  return new MetaApiError(text, error?.response?.status, Number(said?.code) || undefined);
+  // The user message says what is wrong where the other one only says "no permission".
+  const wording = [said?.error_user_msg, said?.message].find((text) => typeof text === "string" && text);
+  const text = wording ? wording.slice(0, 300) : "Meta did not answer";
+  const failure = new MetaApiError(text, error?.response?.status, Number(said?.code) || undefined, Number(said?.error_subcode) || undefined);
+  failure.retryInMs = waitToldBy(error?.response?.headers?.["x-business-use-case-usage"]);
+  return failure;
 };
 
 const call = async (method: "get" | "post", path: string, token: string, payload: object) => {
@@ -168,6 +190,33 @@ export const sendFile = async (
   form.append("filedata", new Blob([new Uint8Array(file.data)], { type: file.mimeType }), file.name);
   const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, form);
   return String(data?.message_id ?? "");
+};
+
+/** A message with fixed wording that Meta approved: the only kind it takes after 24 hours. {{1}} becomes `value`. */
+export const sendTemplate = async (c: PageAccess, psid: string, template: { name: string; language: string }, value: string): Promise<string> => {
+  const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, {
+    recipient: { id: psid },
+    messaging_type: "UTILITY",
+    message: {
+      template: {
+        name: template.name,
+        language: { code: template.language },
+        components: [{ type: "body", parameters: [{ type: "text", text: value }] }],
+      },
+    },
+  });
+  return String(data?.message_id ?? "");
+};
+
+/** Needs the permission page_utility_messaging. Returns Meta's answer, such as APPROVED. */
+export const createTemplate = async (c: PageAccess, template: { name: string; language: string; text: string }): Promise<string> => {
+  const data = await call("post", `${encodeURIComponent(c.pageId)}/message_templates`, c.pageToken, {
+    name: template.name,
+    language: template.language,
+    category: "UTILITY",
+    components: [{ type: "BODY", text: template.text, example: { body_text: [["BB-000123"]] } }],
+  });
+  return String(data?.status ?? "");
 };
 
 export const sendText = (c: PageAccess, psid: string, text: string) => send(c, psid, { text });

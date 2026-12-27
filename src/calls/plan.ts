@@ -1,9 +1,10 @@
 import { Queue } from "bullmq";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Order from "../Models/OrderModel";
+import { noteActivity } from "../messenger/activity";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
-import { whyNotCall, whyNotCallOrder } from "./rules";
+import { callbackTime, MAX_ASKED_CALLS, spokenTime, whyNotCall, whyNotCallOrder } from "./rules";
 import { callSettings } from "./settings";
 
 /** Automatic calls that wait for their time. The worker is in queue.ts. */
@@ -21,6 +22,8 @@ export type CallJob =
   /** updatedAt: the draft's last change when this was planned; a later change plans its own. */
   | { sessionId: string; updatedAt: number }
   | { orderId: string }
+  /** The time a customer asked for; another time plans its own. */
+  | { sessionId: string; callAt: number }
   /** Looks whether this call went out. */
   | { checkRef: string };
 
@@ -41,6 +44,29 @@ export const planCall = async (sessionId: string): Promise<boolean> => {
   if (!draft || whyNotCall(draft, false)) return false;
   await addJob({ sessionId, updatedAt: Number(draft.updatedAt) }, settings.waitSeconds * 1000);
   return true;
+};
+
+/** Plans a call at the time the customer asked for. `forTeam`: only a person can do it. */
+export const planCallback = async (sessionId: string, time: unknown, until: unknown): Promise<{ content: string; isError?: boolean } | { forTeam: string; when: string }> => {
+  const [settings, draft] = await Promise.all([callSettings(), IncompleteOrders.findOne({ sessionId }).lean() as Promise<any>]);
+  const at = callbackTime(time, until, Date.now(), settings.fromHour, settings.toHour);
+  if ("problem" in at) return { content: at.problem, isError: true };
+  const when = spokenTime(at);
+  const forTeam = { forTeam: `Call them at ${when}${draft ? `: ${draft.phoneNumber}` : ""}`, when };
+  if (!settings.enabled || !settings.connected || draft?.status !== "Pending") return forTeam;
+  if ((draft.confirmationCall?.attempts ?? 0) >= MAX_ASKED_CALLS) return forTeam;
+  const keep = (change: object) => IncompleteOrders.updateOne({ _id: draft._id }, change, { timestamps: false });
+  await keep({ $set: { callAt: at } });
+  try {
+    await addJob({ sessionId, callAt: Number(at) }, Math.max(0, Number(at) - Date.now()));
+  } catch {
+    await keep({ $unset: { callAt: 1 } });
+    return forTeam;
+  }
+  void noteActivity(String(draft.sessionId).slice("messenger-".length), { kind: "call_asked", callAt: at });
+  return {
+    content: `Planned: our call comes at ${when}. Tell the customer that time in your own words, and ask them to keep the phone near.${draft.deliveryAddress ? "" : " The delivery address is still missing, and without it there is no call: ask for it now."}`,
+  };
 };
 
 /** Plans the call for an order that a customer just placed on the website. Never throws: the order stands without it. */

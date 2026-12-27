@@ -26,6 +26,11 @@ export interface MessengerConversationDocument extends Document {
   orderedAt?: Date;
   /** The orders made from this customer's drafts. The AI may name only these. */
   orders: mongoose.Types.ObjectId[];
+  held?: { text: string; at: Date }[];
+  /** Messages up to here were read for behaviour; see src/messenger/reviews.ts. */
+  reviewedUpTo?: Date;
+  /** How the customer behaves. `rating` is 0 to 100. */
+  conduct?: { rating: number; messages: number; kinds: { kind: string; count: number }[] };
 }
 
 const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
@@ -45,7 +50,14 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     customerReadAt: { type: Date },
     answeredUpTo: { type: Date },
     orderedAt: { type: Date },
+    /** Messages about the order that Meta did not take yet; see src/messenger/held.ts. */
+    held: { type: [{ _id: false, text: String, at: Date }], default: undefined },
     orders: [{ type: Schema.Types.ObjectId, ref: "Order" }],
+    reviewedUpTo: { type: Date },
+    conduct: {
+      type: new Schema({ rating: Number, messages: Number, kinds: [{ _id: false, kind: String, count: Number }] }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );

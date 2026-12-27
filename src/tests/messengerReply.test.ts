@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, gaveSalam, isInternal, withoutSalamAnswer, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
+import { FOREIGN_LETTERS, gaveSalam, isInternal, withoutSalamAnswer, lettersOf, promisesCall, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
+import { MetaApiError, waitToldBy } from "../messenger/metaApi";
+import { isRestriction, nextTryAfter } from "../messenger/restriction";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
 
 const job = { conversationId: "c", messageId: "m1" };
@@ -11,6 +13,8 @@ const setup = (patch: Partial<ReplyDeps> = {}) => {
   const log = { texts: [] as string[], cards: 0, photos: [] as string[], handovers: [] as string[], saved: [] as string[] };
   const deps: ReplyDeps = {
     isAiOn: async () => true,
+    isHeld: async () => false,
+    mayTry: async () => true,
     unanswered: async () => [{ id: "m1", text: "hi", attachments: [] }],
     aiRepliesLastHour: async () => 0,
     think: async () => ({ text: "hello", cards: [] }),
@@ -114,6 +118,46 @@ test("an admin is told even when Meta refuses to send", async () => {
   assert.equal(log.handovers.length, 1);
 });
 
+test("under Meta's restriction the message stays unanswered, for later", async () => {
+  let thought = 0;
+  const think = async () => { thought++; return { text: "hello", cards: [] }; };
+  const refused = async () => { throw new MetaApiError("You are temporarily restricted", 400, 10, 1893063); };
+  for (const [patch, thoughts] of [
+    [{ isHeld: async () => true }, 0],
+    [{ mayTry: async () => false }, 1],
+    [{ sendText: refused }, 1],
+  ] as const) {
+    thought = 0;
+    const { deps, log } = setup({ think, ...patch });
+    assert.equal(await answerConversation(job, deps), "held");
+    assert.deepEqual([log.texts, log.handovers, log.saved, thought], [[], [], [], thoughts]);
+  }
+});
+
+test("another refusal with the same code still goes to a person", async () => {
+  const { deps, log } = setup({ sendText: async () => { throw new MetaApiError("outside of allowed window", 400, 10, 2018278); } });
+  assert.equal(await answerConversation(job, deps), "handover");
+  assert.deepEqual([log.handovers.length, log.saved], [1, ["m1"]]);
+});
+
+test("the tries become rarer the longer a restriction lasts", () => {
+  const minutes = (since: number) => (Number(nextTryAfter(0, since * 60_000)) - since * 60_000) / 60_000;
+  assert.deepEqual([0, 179, 180, 2000].map(minutes), [30, 30, 120, 120]);
+});
+
+test("too many messages pauses the Page, a limit for one customer does not", () => {
+  const paused = (code: number, subcode?: number) => isRestriction(new MetaApiError("no", 400, code, subcode));
+  assert.deepEqual([paused(613, 2534040), paused(80006), paused(4), paused(10, 1893063)], [true, true, true, true]);
+  assert.deepEqual([paused(613, 2018338), paused(10, 2018278), paused(551), paused(100)], [false, false, false, false]);
+});
+
+test("the wait Meta tells is kept, with a minute to spare", () => {
+  const header = JSON.stringify({ "1": [{ type: "messenger", estimated_time_to_regain_access: 19 }, { type: "ads_insights", estimated_time_to_regain_access: 90 }] });
+  assert.equal(waitToldBy(header), 19 * 60_000);
+  assert.deepEqual([waitToldBy(undefined), waitToldBy("x"), waitToldBy("null"), waitToldBy('{"1":[{"type":"messenger","estimated_time_to_regain_access":0}]}')], [undefined, undefined, undefined, undefined]);
+  assert.equal(Number(nextTryAfter(0, 0, 90 * 60_000)), 91 * 60_000);
+});
+
 /* agent */
 const clientOf = (...replies: any[]) => {
   const seen: any[] = [];
@@ -132,6 +176,7 @@ const tools = {
   saveDraft: async () => ({ content: "saved" }),
   tellTeam: async () => undefined,
   confirm: async () => ({ content: "Confirmed." }),
+  callLater: async () => ({ content: "Planned." }),
 };
 const base = { model: "m", shopFacts: "Delivery in 3 days", catalogue: "- Fabric: Silk", orderState: "Nothing is saved yet.", askedTeam: "", orderNumbers: ["BB-000123"], history: [{ role: "user" as const, content: "hi" }], tools };
 
@@ -161,6 +206,22 @@ test("the agent sends the saved photos it chose", async () => {
   assert.equal(await answerConversation(job, deps), "sent");
   assert.deepEqual([log.photos, log.texts], [["border"], ["Ei je border ta"]]);
   assert.ok(pickPhotos("B", [1], new Map()).isError);
+});
+
+test("a promised call is planned, or staff keep the promise", async () => {
+  const history = [{ role: "user" as const, content: "sondha 7 tay call diyen" }];
+  const times: unknown[] = [];
+  const asked: string[] = [];
+  const tools = { ...base.tools, callLater: async (time: unknown) => (times.push(time), { content: "Planned." }), tellTeam: async (q: string) => void asked.push(q) };
+  const promise = { content: "Ji, 7 tay call dibo" };
+  const good = clientOf(promise, { content: null, tool_calls: [callOf("call_later", { time: "2026-12-27 19:00" })] }, promise);
+  assert.equal((await runAgent({ ...base, tools, history, client: good.client })).text, promise.content);
+  assert.deepEqual([times, asked], [["2026-12-27 19:00"], []]);
+  const bad = clientOf(promise, promise, promise);
+  await runAgent({ ...base, tools, history, client: bad.client });
+  assert.match(asked[0], /promised a call/);
+  // Nobody spoke of a call: the usual "you will get a call to confirm".
+  assert.equal(promisesCall([{ role: "user", content: "address Dhaka" }], "Apnake call debo confirm korte"), false);
 });
 
 test("a promise to find out is not sent before staff know", async () => {

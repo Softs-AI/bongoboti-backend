@@ -12,6 +12,8 @@ const lostAfter = (status: string) => {
   return status === "PENDING" ? 20 * MINUTE : 6 * MINUTE;
 };
 export const MAX_CALLS = 3;
+/** With those the customer asked for. Anybody can type any number, so there is an end to it. */
+export const MAX_ASKED_CALLS = 6;
 export const NOT_SENT = "The server restarted before the call went out.";
 
 export interface ConfirmationCall {
@@ -36,6 +38,31 @@ export const waitForHours = (now: number, fromHour: number, toHour: number): num
   if (today >= fromHour * HOUR && today < toHour * HOUR) return 0;
   return (fromHour * HOUR - today + DAY) % DAY;
 };
+
+const clock = (hour: number) => `${hour % 12 || 12} ${hour % 24 < 12 ? "AM" : "PM"}`;
+
+/** "2026-12-27 17:30" in Bangladesh, else NaN. */
+const dhakaTime = (time: unknown): number => {
+  const [, day, hour, minute] = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/.exec(String(time ?? "")) ?? [];
+  return day ? Date.parse(`${day}T${hour}:${minute}:00+06:00`) : NaN;
+};
+
+/** The moment a customer asked to be called, or what is wrong with it. `until`: the end, when they gave a range. */
+export const callbackTime = (time: unknown, until: unknown, now: number, fromHour: number, toHour: number): Date | { problem: string } => {
+  const from = time === "now" ? now : dhakaTime(time);
+  // In the middle of their range: now.
+  const at = from < now && dhakaTime(until) > now ? now : from;
+  if (Number.isNaN(at)) return { problem: "Give the time as YYYY-MM-DD HH:MM, in Bangladesh time." };
+  if (at < now - 15 * MINUTE) return { problem: "That time is over. Ask the customer for another one." };
+  if (at > now + 7 * DAY) return { problem: "That is more than a week away. Ask the customer for an earlier time." };
+  const when = Math.max(at, now);
+  if (waitForHours(when, fromHour, toHour) > 0) return { problem: `We call only between ${clock(fromHour)} and ${clock(toHour)}. Tell the customer, and ask for a time between them.` };
+  return new Date(when);
+};
+
+/** "Sun, 27 Dec, 5:30 PM", in Bangladesh. */
+export const spokenTime = (at: Date): string =>
+  at.toLocaleString("en-US", { timeZone: "Asia/Dhaka", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 export const isActive = (call: Pick<ConfirmationCall, "status" | "at"> | undefined, now = Date.now()) =>
   Boolean(call && ACTIVE_STATUSES.includes(call.status) && now - Number(call.at) < lostAfter(call.status));
@@ -112,7 +139,7 @@ export const callForAi = (call: ConfirmationCall | undefined): string => {
   if (call.status === "HOLD") return "In our automatic call the customer asked for a person, who will call them.";
   if (isActive(call)) return "Our automatic call to confirm it is on its way.";
   if (mayConfirmInChat(call.status)) {
-    return `Our automatic call ${isMissed(call.status) ? "got no answer" : "could not be made"}, so the customer may confirm here instead: when they clearly say that this order is right, call confirm_order.`;
+    return `Our automatic call ${isMissed(call.status) ? "got no answer" : "could not be made"}, so the customer may confirm here instead: when they clearly say that this order is right, call confirm_order. If they say when a call suits them instead, or why they missed it, use call_later.`;
   }
   return "Our automatic call did not work. Our team will call.";
 };

@@ -18,6 +18,13 @@ export interface MessengerSettingsDocument extends Document {
   shopFacts: string;
   /** Who gets an email when a customer needs a person or an order comes in. */
   alertEmails: string[];
+  /** Set while Meta does not let the Page write; see src/messenger/restriction.ts. */
+  restrictedSince?: Date;
+  nextTryAt?: Date;
+  /** Customers hear of every step of their order since then; without it they do not. */
+  orderUpdatesSince?: Date | null;
+  /** Names of the messages Meta approves for sending after 24 hours. */
+  orderTemplates: string[];
   updatedBy?: Types.ObjectId;
 }
 
@@ -34,6 +41,10 @@ const MessengerSettingsSchema = new Schema<MessengerSettingsDocument>(
     aiEnabled: { type: Boolean, default: false },
     shopFacts: { type: String, default: "" },
     alertEmails: { type: [String], default: [] },
+    restrictedSince: { type: Date },
+    nextTryAt: { type: Date },
+    orderUpdatesSince: { type: Date },
+    orderTemplates: { type: [String], default: [] },
     updatedBy: { type: Schema.Types.ObjectId, ref: "Users" },
   },
   { timestamps: true },

@@ -18,6 +18,8 @@ import { startRealtimeTrafficBroadcast } from "./Utils/RealtimeTrafficBroadcaste
 import { startEventLoopMonitor } from "./Utils/ProcessHealth";
 import { startBirthdayGreetingScheduler } from "./Utils/BirthdayGreeting";
 import { startMessengerWorker } from "./messenger/queue";
+import { startOrderUpdates } from "./messenger/orderUpdates";
+import { startMessengerReviews } from "./messenger/reviews";
 import { startCallWorker } from "./calls/queue";
 // import "./workers/orderWorker";
 
@@ -131,6 +133,8 @@ mongoose
       startRealtimeTrafficBroadcast();
       startBirthdayGreetingScheduler();
       startMessengerWorker();
+      startMessengerReviews();
+      startOrderUpdates();
       startCallWorker();
     })
   )

@@ -33,6 +33,8 @@ export interface AgentTools {
   tellTeam(question: string): Promise<void>;
   /** The customer says yes to a saved order whose call they missed. */
   confirm(): Promise<ToolOutcome & { orderNumber?: string }>;
+  /** A call at the time the customer named. */
+  callLater(time: unknown, until?: unknown): Promise<ToolOutcome>;
   saveDraft(input: unknown): Promise<ToolOutcome & { order?: OrderCard }>;
 }
 
@@ -73,6 +75,15 @@ export const teamProblem = (text: string, told: boolean): string =>
       ? "it speaks of a team. Write the same reply again as the person who is chatting, without that word"
       : "";
 
+const ABOUT_CALL = /(?<![a-z])(?:call|phone|fon|free)(?![a-z])|কল|ফোন|ফ্রি/i;
+/** "I will call you", in the three ways customers write. */
+const CALL_PROMISE = /(?:call|phone|fon)[^.!?।]{0,30}(?:d[ie]bo|debo|korbo|deya hobe|kora hobe|jabe|ashbe|asbe|bolbo)|(?:কল|ফোন)[^.!?।]{0,30}(?:দেব|দিব|করব|দেওয়া হবে|করা হবে|যাবে|আসবে)|(?:will|'ll) call/i;
+
+/** Whether a reply promises the call that the customer spoke of. Models say so without planning it. */
+export const promisesCall = (history: { role: string; content: string }[], text: string): boolean =>
+  CALL_PROMISE.test(text) &&
+  history.slice(history.map((m) => m.role).lastIndexOf("assistant") + 1).some((m) => ABOUT_CALL.test(m.content.replace(/\[[^\]]*\]/g, "")));
+
 /** Customers send one thought, or two wishes, as several messages. The model tends to answer only the last. */
 export const openMessages = (history: { role: string; content: string }[]): string => {
   const open = history.slice(history.map((m) => m.role).lastIndexOf("assistant") + 1);
@@ -112,6 +123,9 @@ export const withoutSalamAnswer = (text: string): string => {
   if (!/[a-z\u0980-\u09ff]/i.test(rest)) return /[\u0980-\u09ff]/.test(text) ? "হ্যালো!" : "Hello!";
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 };
+
+const nowInDhaka = () =>
+  `Now it is ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Dhaka", dateStyle: "short", timeStyle: "short" })}, ${new Date().toLocaleString("en-US", { timeZone: "Asia/Dhaka", weekday: "long" })}, in Bangladesh.`;
 
 const NO_SALAM = 'The customer did not give a salam in this message. Do not write "Walaikum assalam": it only answers a salam.';
 
@@ -180,7 +194,9 @@ Orders. When the customer wants to buy ("order koren", "nibo", "Order this: ..."
 - Never work out a total yourself: save_order_draft and quote_order return it. inside_dhaka is true only for an address in Dhaka city.
 - A saved order still has to be confirmed. Say that they will get a call to confirm it. Never say it is confirmed or on its way unless confirm_order or the line below gives that status.
 - This customer's order now: ${orderState} Answer questions such as "did you take my order", "what did I order" or "what is my order number" from this line, honestly and yourself: for a placed order give its order number, the products, the total and the status. Without a placed order there is no order number, so do not give one.
+- When they say when they are free or want to be called ("5 tar pore call diyen", "kal sokale"), or that they missed the call and why, be kind about it and call call_later with that time; "tomorrow morning" is enough, do not ask for the hour. If they only say why they missed the call ("busy chilam"), do not ask them to confirm: ask when they are free for the call. Never promise a call at a time without call_later.
 - To change or cancel a placed order, call request_human.
+- A mobile number does not prove whose order it is: anybody can type any number. When they send a number, or ask whether it has an order ("ei number e order ase ki"), never say that the number has an order or has none. Speak only of the order in the line above, and say that it is the one made in this chat. If the line has none, or the number is not the one in it, say that for privacy you can only see orders made in this chat, and that any other can be tracked at bongoboti.com/track with its order number and mobile number.
 - You know only this customer. Never mention another customer, or another person's order, name, number or address. If they ask about an order number that is not in the line above, do not say whether it exists or whose it is: say that you cannot see it in this chat, and that they can track it at bongoboti.com/track with the order number and the mobile number used for it.
 
 People:
@@ -242,6 +258,10 @@ const TOOLS = [
     note: { type: "string", description: "Anything else our team should know, such as a wish or a delivery date." },
   }, ["name", "phone", "items"]),
   tool("confirm_order", "Record that the customer confirms their saved order here in the chat. Only when the line about their order says that they may.", {}, []),
+  tool("call_later", "Plan our call to this customer at the time they asked for. The tool answers whether it is possible; a new time replaces the old one.", {
+    time: { type: "string", description: "YYYY-MM-DD HH:MM, 24 hours, Bangladesh time. An hour without morning or evening is the next such hour in the daytime. A range: its beginning. \"Before 6\": now, until 6. Only a part of the day is enough: morning 10:30, noon 13:00, afternoon 16:30, evening 18:30. \"now\" when they want it at once." },
+    until: { type: "string", description: "The end, when they gave a range such as 5 to 6. Same form." },
+  }, ["time"]),
   tool("tell_team", "Pass a question to our team. You go on answering.", {
     question: { type: "string", description: "One short English sentence for the team." },
   }, ["question"]),
@@ -274,7 +294,7 @@ export const runAgent = async (args: {
   const { client, model, history, tools } = args;
   const orderNumbers = [...args.orderNumbers];
   const salam = gaveSalam(history);
-  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), salam ? "" : NO_SALAM].filter(Boolean).join("\n\n") }, ...history];
+  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), salam ? "" : NO_SALAM, nowInDhaka()].filter(Boolean).join("\n\n") }, ...history];
   const cards = new Map<string, Card>();
   const photos = new Map<string, Photo>();
 
@@ -308,6 +328,11 @@ export const runAgent = async (args: {
         if (orderNumber) orderNumbers.push(orderNumber);
         return outcome;
       }
+      if (name === "call_later") {
+        const outcome = await tools.callLater(input.time, input.until);
+        if (!outcome.isError) planned = true;
+        return outcome;
+      }
       if (name === "save_order_draft") {
         const { order: saved, ...outcome } = await tools.saveDraft(input);
         if (saved) order = saved;
@@ -327,6 +352,9 @@ export const runAgent = async (args: {
   let internals = 0;
   let told = Boolean(args.askedTeam);
   let toldAgain = false;
+  let planned = false;
+  let toldNow = false;
+  let askedToPlan = 0;
   let searched = false;
   let askedForCards = false;
   // They sent a picture of one of our products, so its card belongs in the reply.
@@ -367,6 +395,16 @@ export const runAgent = async (args: {
         messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: the customer's picture shows one of our products. Call get_product_details with its slug and show_products with its id, then write the reply again, with its price.]" });
         continue;
       }
+      if (!planned && !toldNow && promisesCall(history, text)) {
+        if (askedToPlan === (args.askedTeam ? 1 : 2) || round === MAX_ROUNDS - 1) {
+          // It insists, so a person has to keep the promise. Not when one calls anyway.
+          if (!args.askedTeam) await tools.tellTeam(`The customer was promised a call: "${String(history[history.length - 1]?.content).slice(0, 200)}"`);
+          return { text, cards: [...cards.values()], photos: [...photos.values()], ...(order ? { order } : {}) };
+        }
+        askedToPlan++;
+        messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: it promises a call, but none is planned. If the customer named a time or a part of a day, call call_later with it now. Else ask when they are free, without promising a call. Only if a person from the shop calls them anyway, and they named no time, it may stay. Then write the reply again.]" });
+        continue;
+      }
       const problem = teamProblem(text, told);
       if (problem && !toldAgain && round < MAX_ROUNDS - 1) {
         toldAgain = true;
@@ -385,7 +423,7 @@ export const runAgent = async (args: {
       }
       const outcome = await run(call.function?.name, input);
       if (call.function?.name === "search_products") searched = true;
-      if (call.function?.name === "tell_team" && !outcome.isError) told = true;
+      if (call.function?.name === "tell_team" && !outcome.isError) told = toldNow = true;
       outcome.shown?.forEach((card) => cards.set(card.id, card));
       messages.push({
         role: "tool",

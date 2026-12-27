@@ -300,6 +300,11 @@ const orderSchema = new mongoose.Schema(
       auto: { type: Boolean },
       at: { type: Date },
     },
+    /** What the customer was told in Messenger; see src/messenger/orderUpdates.ts. */
+    messengerUpdates: {
+      since: { type: Date },
+      told: { type: [String], default: undefined },
+    },
     posOrderId: {
       type: String,
       required: false,

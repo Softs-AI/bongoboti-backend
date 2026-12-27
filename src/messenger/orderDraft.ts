@@ -5,7 +5,8 @@ import Order from "../Models/OrderModel";
 import Product from "../Models/ProductsModel";
 import { DELIVERY_CHARGES } from "../Utils/deliveryCharges";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
-import { callForAi } from "../calls/rules";
+import { callForAi, spokenTime } from "../calls/rules";
+import { activityItems, noteActivity } from "./activity";
 import { isInsideDhaka } from "./place";
 import type { ToolOutcome } from "../Utils/catalogueTools";
 import type { OrderCard } from "./metaApi";
@@ -110,8 +111,15 @@ const productsFor = async (items: unknown): Promise<Map<string, DraftProduct>> =
 };
 
 /** Our own total, so the customer agrees to a price that the model did not work out. */
-export const quoteOrder = async (items: unknown, insideDhaka?: unknown) =>
-  quoteItems(items, await productsFor(items), insideDhaka);
+export const quoteOrder = async (conversationId: string, items: unknown, insideDhaka?: unknown) => {
+  const products = await productsFor(items);
+  const priced = priceItems(items, products);
+  if (priced.ok) {
+    const total = typeof insideDhaka === "boolean" ? { total: priced.subtotal + chargeFor(insideDhaka) } : {};
+    void noteActivity(conversationId, { kind: "priced", items: activityItems(priced.lines), ...total });
+  }
+  return quoteItems(items, products, insideDhaka);
+};
 
 const AI_NAME = "Messenger AI";
 
@@ -161,14 +169,15 @@ export const orderStateFor = async (conversationId: string): Promise<OrderState>
         .select("orderId orderStatus products totalAmount deliveryAddress")
         .lean()
     : [];
-  const parts = placed.length ? [`Placed, newest first: ${placed.map(describeOrder).join(" ")}`] : [];
+  const parts = placed.length ? [`Placed from this chat, newest first: ${placed.map(describeOrder).join(" ")}`] : [];
   if (draft) {
     const items = draft.products
       .filter((p: any) => p.productDetails)
       .map((p: any) => `${p.quantity} x ${p.productDetails.name} (id ${p.productDetails.id})`);
-    parts.push(`Saved and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`);
+    parts.push(`Saved in this chat and waiting for our team to confirm: ${items.join(", ")}. Name ${draft.name}, mobile ${draft.phoneNumber}, address ${draft.deliveryAddress || "still missing"}. ${callForAi(draft.confirmationCall)}${draft.callAt ? ` They asked for a call, and it is planned for ${spokenTime(draft.callAt)}.` : ""} It has no order number yet: that comes when the team confirms, and until then the mobile number identifies it.`);
   } else if (!placed.length && conversation?.orderedAt) {
-    parts.push("Our team has turned this customer's request into an order. For anything about it, call request_human.");
+    // The number alone linked them, so the order may be another person's.
+    parts.push("What was saved in this chat is no longer open, and no order can be seen here. Do not say that an order was placed. For anything about it, call request_human.");
   }
   return { text: parts.join(" ") || "Nothing is saved yet.", orderNumbers: placed.map((o) => o.orderId) };
 };
@@ -268,6 +277,11 @@ export const saveDraft = async (
     },
     { upsert: true },
   );
+  const lines = [...products.values()].flatMap((product) => {
+    const quantity = checked.draft.products.find((p) => p.productDetails === product._id)?.quantity;
+    return quantity ? [{ product, quantity }] : [];
+  });
+  void noteActivity(conversationId, { kind: "draft", items: activityItems(lines), ...(total ? { total: total.totalAmount } : {}) });
   return {
     content: `Saved, not confirmed. ${sums} ${
       fields.deliveryAddress

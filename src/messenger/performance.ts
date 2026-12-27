@@ -42,7 +42,7 @@ interface Tally {
   amount: number;
 }
 
-const agentOf = (line: ReportLine): { key: string; kind: AgentKind; name: string } => {
+export const agentOf = (line: Pick<ReportLine, "from" | "adminName">): { key: string; kind: AgentKind; name: string } => {
   if (line.from === "ai") return { key: "ai", kind: "ai", name: "AI" };
   if (line.from === "page") return { key: "page", kind: "page", name: "Facebook inbox" };
   const name = line.adminName?.trim() || "Staff";
@@ -110,7 +110,7 @@ export const performance = (
     if (Number(order.at) < Number(from)) return;
     // The panel does not save who placed an order, so it counts for whoever wrote to the customer last.
     // Without any message it is the AI's: only the AI makes the drafts these orders come from.
-    const ai = agentOf({ conversationId: "", from: "ai", sentAt: order.at });
+    const ai = agentOf({ from: "ai" });
     const tally = tallyOf(order.byAi ? ai : (lastWriter.get(order.conversationId) ?? ai));
     if (order.cancelled) {
       tally.cancelled++;

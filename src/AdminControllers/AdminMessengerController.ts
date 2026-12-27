@@ -13,11 +13,14 @@ import { canReply } from "../messenger/events";
 import { mimeTypeOf } from "../messenger/files";
 import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
+import { createOrderTemplates } from "../messenger/orderUpdates";
 import { readPeriod } from "../messenger/performance";
 import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
 import { messengerReport } from "../messenger/report";
+import { customerTimeline } from "../messenger/customerTimeline";
+import { loadRestriction } from "../messenger/restriction";
 import { connectionStatus, loadConnection, loadVerifyToken, MessengerConnection, saveConnection } from "../messenger/settings";
-import { pauseEnd, withQuotes } from "../messenger/store";
+import { pauseEnd, waitingConversations, withQuotes } from "../messenger/store";
 import { s3Config } from "../Utils/AWSOptions";
 import { isEmail } from "../Utils/sendMail";
 import { AddNewHistory } from "../Utils/HistoryUtils";
@@ -73,10 +76,11 @@ export const listConversations: RequestHandler = async (req, res) => {
       const inMessages = await MessengerMessage.distinct("conversationId", { text: match });
       filter.$or = [{ name: match }, { psid: match }, { _id: { $in: inMessages } }];
     }
-    const [results, totalCount, needsHumanCount] = await Promise.all([
+    const [results, totalCount, needsHumanCount, restriction] = await Promise.all([
       MessengerConversation.find(filter).sort({ lastMessageAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
       MessengerConversation.countDocuments(filter),
       MessengerConversation.countDocuments({ needsHuman: true }),
+      loadRestriction(),
     ]);
     const drafts = new Set(draftIds);
     return res.json({
@@ -85,6 +89,7 @@ export const listConversations: RequestHandler = async (req, res) => {
       totalCount,
       totalPage: Math.ceil(totalCount / PAGE_SIZE) || 1,
       needsHumanCount,
+      restriction: restriction && { ...restriction, waiting: (await waitingConversations()).length },
     });
   } catch (error) {
     return failed(res, "list", error);
@@ -96,7 +101,7 @@ export const getConversation: RequestHandler = async (req, res) => {
     const { id } = req.params;
     const before = new Date(String(req.query.before ?? ""));
     const older = isNaN(before.getTime()) ? {} : { sentAt: { $lt: before } };
-    const [conversation, messages, draft, connection] = await Promise.all([
+    const [conversation, messages, draft, connection, restriction] = await Promise.all([
       MessengerConversation.findById(id).lean(),
       MessengerMessage.find({ conversationId: id, ...older }).sort({ sentAt: -1, _id: -1 }).limit(MESSAGES_PAGE + 1).lean(),
       IncompleteOrders.findOne({ sessionId: draftSessionId(id) })
@@ -108,6 +113,7 @@ export const getConversation: RequestHandler = async (req, res) => {
         })
         .lean(),
       connectionStatus(),
+      loadRestriction(),
     ]);
     if (!conversation) return fail(res, 404, "Conversation not found");
     if (draft) await attachLabels((draft.products ?? []).map((line: any) => line.productDetails).filter(Boolean));
@@ -118,10 +124,22 @@ export const getConversation: RequestHandler = async (req, res) => {
       hasOlder: messages.length > MESSAGES_PAGE,
       canReply: canReply(conversation.lastCustomerMessageAt, new Date()),
       aiEnabled: connection.aiEnabled,
+      restricted: Boolean(restriction),
       draft: draft ?? null,
     });
   } catch (error) {
     return failed(res, "conversation", error);
+  }
+};
+
+/** What the customer chose, ordered and was called about, newest page first. */
+export const getTimeline: RequestHandler = async (req, res) => {
+  try {
+    const before = typeof req.query.before === "string" && req.query.before ? req.query.before : undefined;
+    const timeline = await customerTimeline(req.params.id, before);
+    return timeline ? res.json({ success: true, ...timeline }) : fail(res, 404, "Conversation not found");
+  } catch (error) {
+    return failed(res, "timeline", error);
   }
 };
 
@@ -289,9 +307,13 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
       if (emails.length > MAX_ALERT_EMAILS) return fail(res, 400, `At most ${MAX_ALERT_EMAILS} email addresses.`);
       patch.alertEmails = emails;
     }
+    if (typeof body?.orderUpdates === "boolean" && body.orderUpdates !== status.orderUpdates) {
+      if (body.orderUpdates && !connecting && !status.connected) return fail(res, 400, "Connect the Page first.");
+      patch.orderUpdatesSince = body.orderUpdates ? new Date() : null;
+    }
     let notice: string | undefined;
     if (typeof body?.aiEnabled === "boolean") {
-      if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Dalal Chat page first.");
+      if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Advance AI page first.");
       if (body.aiEnabled && !connecting && !status.connected) {
         return fail(res, 400, "Connect the Page before turning AI on.");
       }
@@ -308,6 +330,17 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
     return await sendSettings(res, notice);
   } catch (error) {
     return failed(res, "save settings", error);
+  }
+};
+
+/** Has Meta approve the messages that go out later than 24 hours. */
+export const allowLateUpdates: RequestHandler = async (req, res) => {
+  try {
+    const { missing, problem } = await createOrderTemplates(req.body.user._id);
+    if (missing) return fail(res, 502, `Meta did not approve all messages: ${problem} The Page token needs the permission page_utility_messaging.`);
+    return await sendSettings(res);
+  } catch (error) {
+    return failed(res, "late updates", error);
   }
 };
 

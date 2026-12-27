@@ -1,6 +1,8 @@
 import { RequestHandler } from "express";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import Order from "../Models/OrderModel";
+import { tellDraftCancelled } from "../calls/queue";
+import { noteActivity } from "../messenger/activity";
 import { DRAFT_PREFIX } from "../messenger/orderDraft";
 import { attachLabels } from "../Utils/productAttributes";
 
@@ -165,15 +167,16 @@ export const updateIncompleteOrderStatus: RequestHandler = async (req, res) => {
       return res.status(400).json({ message: "Status is required" });
     }
 
-    const updatedOrder = await IncompleteOrders.findOneAndUpdate(
+    const before = await IncompleteOrders.findOneAndUpdate(
       { _id },
-      { status },
-      { new: true }
+      { status }
     );
 
-    if (!updatedOrder) {
+    if (!before) {
       return res.status(404).json({ message: "Order not found" });
     }
+    if (status === "Cancelled" && before.status !== "Cancelled") void tellDraftCancelled(before);
+    const updatedOrder = await IncompleteOrders.findById(_id);
 
     return res.status(200).json({
       success: true,
@@ -200,6 +203,9 @@ export const deleteIncompleteOrder: RequestHandler = async (req, res) => {
 
     if (!deletedOrder) {
       return res.status(404).json({ message: "Order not found" });
+    }
+    if (String(deletedOrder.sessionId).startsWith(DRAFT_PREFIX)) {
+      void noteActivity(deletedOrder.sessionId.slice(DRAFT_PREFIX.length), { kind: "dropped" });
     }
 
     return res.status(200).json({

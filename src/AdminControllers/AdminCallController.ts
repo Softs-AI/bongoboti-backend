@@ -63,7 +63,7 @@ export const updateCallSettings: RequestHandler = async (req, res) => {
     for (const name of ["enabled", "websiteEnabled"] as const) {
       if (typeof body?.[name] !== "boolean") continue;
       if (body[name] && !apiKey && !now.connected) return fail(res, 400, "Connect the call engine first.");
-      if (body[name] && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Dalal Chat page first.");
+      if (body[name] && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Advance AI page first.");
       patch[name] = body[name];
     }
 
@@ -121,7 +121,7 @@ export const testCall: RequestHandler = async (req, res) => {
       Product.findOne({ isAvailable: true }).select("name discountPrice").lean(),
     ]);
     if (!settings.connected || !engineKey) return fail(res, 400, "Connect the call engine first.");
-    if (!geminiKey) return fail(res, 400, "Add a Gemini key on the Dalal Chat page first.");
+    if (!geminiKey) return fail(res, 400, "Add a Gemini key on the Advance AI page first.");
     if (!product) return fail(res, 400, "Add a product first: the test call reads one out.");
     await placeCall(engineKey, {
       phone,

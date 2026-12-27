@@ -16,6 +16,9 @@ export interface MessengerConnection {
   aiEnabled: boolean;
   shopFacts: string;
   alertEmails: string[];
+  /** Null while customers are not told how their order moves. */
+  orderUpdatesSince: Date | null;
+  orderTemplates: string[];
 }
 
 /** Null until the app id, the Page id, its token and the app secret are all saved. */
@@ -32,6 +35,8 @@ export const loadConnection = async (): Promise<MessengerConnection | null> => {
     aiEnabled: Boolean(saved.aiEnabled),
     shopFacts: saved.shopFacts ?? "",
     alertEmails: saved.alertEmails ?? [],
+    orderUpdatesSince: saved.orderUpdatesSince ?? null,
+    orderTemplates: saved.orderTemplates ?? [],
   };
 };
 
@@ -64,11 +69,15 @@ export const saveConnection = async (
     ONLY,
     {
       $set: {
+        // Templates belong to one Page.
+        ...(patch.pageId ? { orderTemplates: [] } : {}),
         ...plain,
         ...(pageToken ? { encryptedPageToken: encryptSecret(pageToken), tokenEnding: pageToken.slice(-4) } : {}),
         ...(appSecret ? { encryptedAppSecret: encryptSecret(appSecret) } : {}),
         updatedBy,
       },
+      // A new Page or token starts clean. If the restriction still holds, the next message shows it.
+      ...(patch.pageId || pageToken ? { $unset: { restrictedSince: "", nextTryAt: "" } } : {}),
     },
     { upsert: true },
   );
@@ -89,6 +98,8 @@ export const connectionStatus = async () => {
     aiEnabled: Boolean(saved?.aiEnabled),
     shopFacts: saved?.shopFacts ?? "",
     alertEmails: saved?.alertEmails ?? [],
+    orderUpdates: Boolean(saved?.orderUpdatesSince),
+    lateUpdates: Boolean(saved?.orderTemplates?.length),
     /** Where alerts go. */
     alertsGoTo: await alertEmailsOr(saved?.alertEmails),
   };

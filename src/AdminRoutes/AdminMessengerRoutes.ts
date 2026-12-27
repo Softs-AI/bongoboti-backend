@@ -1,9 +1,11 @@
 import express, { Router } from "express";
 import {
+  allowLateUpdates,
   getAiResults,
   getConversation,
   getMessengerReport,
   getMessengerSettings,
+  getTimeline,
   inboxRolesOnly,
   keepUser,
   listConversations,
@@ -37,6 +39,7 @@ router.get("/results", staff, getAiResults);
 router.get("/report", TokenVerify, AdminVerify, reportRolesOnly, getMessengerReport);
 router.get("/conversations", staff, listConversations);
 router.get("/conversations/:id/messages", one, getConversation);
+router.get("/conversations/:id/timeline", one, getTimeline);
 router.post("/conversations/:id/reply", one, replyToConversation);
 router.post(
   "/conversations/:id/file",
@@ -58,6 +61,7 @@ router.put("/knowledge/:productId", knowledge, validProductId, saveKnowledge);
 router.get("/settings", TokenVerify, SuperAdminVerify, getMessengerSettings);
 router.put("/settings", TokenVerify, SuperAdminVerify, saveMessengerSettings);
 router.post("/settings/test-email", TokenVerify, SuperAdminVerify, testAlertEmail);
+router.post("/settings/late-updates", TokenVerify, SuperAdminVerify, allowLateUpdates);
 router.post("/settings/test", TokenVerify, SuperAdminVerify, testMessengerSettings);
 
 export default router;

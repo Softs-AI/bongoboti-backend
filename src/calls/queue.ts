@@ -3,17 +3,21 @@ import AdminNotification from "../AdminModels/AdminNotificationModel";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import "../Models/ProductsModel";
+import { noteActivity, noteCall, noteCallStatus } from "../messenger/activity";
 import { emailStaff } from "../messenger/alerts";
 import { DRAFT_PREFIX, settleTotal } from "../messenger/orderDraft";
-import { alertEmails, callTeam, conversationLink, isAiOn, pingInbox, sendAndStoreText } from "../messenger/queue";
-import { historyFor } from "../messenger/store";
+import { sendOrHold } from "../messenger/held";
+import { talkTime } from "../messenger/orderStages";
+import { alertEmails, callTeam, conversationLink, isAiOn, pingInbox } from "../messenger/queue";
+import { loadRestriction } from "../messenger/restriction";
+import { loadConnection } from "../messenger/settings";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { bullRedisConnection } from "../workers/redisConnection";
 import { CallEngineError, placeCall } from "./engine";
 import { makeOrder } from "./makeOrder";
 import { callAboutPlacedOrder, recordOrderCall, recoverOrderCall } from "./orderCalls";
 import { addJob, autoCallLimit, CallJob, LIMIT_REACHED, planCheck, QUEUE, startOfToday } from "./plan";
-import { ACTIVE_STATUSES, fingerprintOf, isMissed, mayConfirmInChat, NOT_SENT, spokenItems, waitForHours, whyNotCall } from "./rules";
+import { ACTIVE_STATUSES, fingerprintOf, isMissed, MAX_ASKED_CALLS, mayConfirmInChat, NOT_SENT, spokenItems, waitForHours, whyNotCall } from "./rules";
 import { callSettings, loadEngineKey } from "./settings";
 
 /** The customer is not asked about the address more often than this. */
@@ -43,15 +47,25 @@ const tellPanel = async (draft: any, title: string, message: string, severity: "
   pingInbox();
 };
 
-/** Writes to the customer as the AI, in the letters they use. False when Messenger refuses, as after 24 hours. */
-const writeTo = async (draft: any, words: { text: string; latin: string }): Promise<boolean> => {
-  const conversationId = conversationOf(draft);
-  const last = (await historyFor(conversationId)).filter((m) => m.role === "user").pop()?.content ?? "";
-  const latin = /[a-z]/i.test(last) && !/[\u0980-\u09ff]/.test(last);
-  return sendAndStoreText(conversationId, latin ? words.latin : words.text, { from: "ai" }).then(
-    () => true,
-    () => false,
-  );
+const writeTo = (draft: any, words: { text: string; latin: string }) => sendOrHold(conversationOf(draft), words);
+
+/** A step the customer hears of only when order updates are on. Never throws: the call stands without it. */
+const tellStep = async (draft: any, words: { text: string; latin: string }): Promise<void> => {
+  try {
+    if ((await loadConnection())?.orderUpdatesSince) await writeTo(draft, words);
+  } catch (error: any) {
+    console.error(`calls: customer not told (${error?.name ?? "Error"})`);
+  }
+};
+
+/** Staff cancelled it in Incomplete orders. */
+export const tellDraftCancelled = async (draft: any): Promise<void> => {
+  if (!String(draft?.sessionId).startsWith(DRAFT_PREFIX)) return;
+  void noteActivity(conversationOf(draft), { kind: "dropped" });
+  await tellStep(draft, {
+    text: "আপনার অর্ডারটি বাতিল করা হয়েছে। ভুল হয়ে থাকলে এখানে লিখুন।",
+    latin: "Apnar order ta batil kora hoyeche. Bhul hoye thakle ekhane likhun.",
+  });
 };
 
 /**
@@ -59,20 +73,29 @@ const writeTo = async (draft: any, words: { text: string; latin: string }): Prom
  * Returns what staff should know, starting with a space.
  */
 const askInChat = async (draft: any, status: string): Promise<string> => {
-  if (draft.status !== "Pending" || !(await isAiOn(conversationOf(draft)))) return "";
+  if (draft.status !== "Pending") return "";
   const order = fingerprintOf(draft);
-  if (draft.chatAskedFor === order) return " They were asked before to confirm in Messenger.";
+  const isAsked = draft.chatAskedFor === order;
+  if (isAsked || !(await isAiOn(conversationOf(draft)))) {
+    if (isMissed(status)) {
+      await tellStep(draft, {
+        text: "আপনার অর্ডারের জন্য কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি। কলটা ধরলে অর্ডারটা এগিয়ে নিতে পারব। কখন ফ্রি থাকবেন লিখে দিন, তখন কল দেব।",
+        latin: "Apnar order er jonno call diyechilam, kintu apnake pai nai. Call ta dhorle order ta egiye nite parbo. Kokhon free thakben likhe din, tokhon call debo.",
+      });
+    }
+    return isAsked ? " They were asked before to confirm in Messenger." : "";
+  }
   const total = Number(draft.totalAmount);
   const why = isMissed(status)
     ? { text: "আপনার অর্ডারটি কনফার্ম করতে কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি।", latin: "Apnar order ta confirm korte call diyechilam, kintu apnake pai nai." }
     : { text: "আপনার অর্ডারটি শুধু কনফার্ম করা বাকি।", latin: "Apnar order ta shudhu confirm kora baki." };
   const sent = await writeTo(draft, {
-    text: `${why.text} ডেলিভারি চার্জসহ মোট ${total.toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব।`,
-    latin: `${why.latin} Delivery charge shoho mot ${total} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo.`,
+    text: `${why.text} ডেলিভারি চার্জসহ মোট ${total.toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব। আর কলে কথা বলতে চাইলে কখন ফ্রি থাকবেন লিখে দিন, তখন কল দেব।`,
+    latin: `${why.latin} Delivery charge shoho mot ${total} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo. Ar call e kotha bolte chaile kokhon free thakben likhe din, tokhon call debo.`,
   });
   if (!sent) return " Messenger took no message either: call them yourself.";
   await IncompleteOrders.updateOne({ _id: draft._id }, { $set: { chatAskedFor: order } }, { timestamps: false });
-  return " The AI asked them to confirm in Messenger.";
+  return sent === "held" ? " Meta has paused the Page; the AI asks them in Messenger once it may." : " The AI asked them to confirm in Messenger.";
 };
 
 const wasAsked = (draft: any) => Number(draft.placeAskedAt ?? 0) > Date.now() - ASK_AGAIN_MS;
@@ -102,8 +125,8 @@ const workOutTotal = async (draft: any): Promise<string | null> => {
   return "The address does not show whether it is in Dhaka. The AI has just asked the customer in Messenger.";
 };
 
-/** Calls now. Returns why not, or null. */
-export const callAbout = async (filter: { sessionId: string } | { _id: string }, byStaff: boolean): Promise<string | null> => {
+/** Calls now. Returns why not, or null. `asked`: the customer named this time, so it may be another call about the same order. */
+export const callAbout = async (filter: { sessionId: string } | { _id: string }, byStaff: boolean, asked = false): Promise<string | null> => {
   const find = () => IncompleteOrders.findOne(filter).populate("products.productDetails", "name price discountPrice").lean();
   let draft: any = await find();
   if (!draft) return "This order is not here any more.";
@@ -115,15 +138,16 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
     draft = await find();
     if (!draft) return "This order is not here any more.";
   }
-  const reason = whyNotCall(draft, byStaff);
+  const reason = whyNotCall(draft, byStaff || asked);
   if (reason) return reason;
+  if (asked && (draft.confirmationCall?.attempts ?? 0) >= MAX_ASKED_CALLS) return "This customer was called several times already.";
   if (!byStaff) {
     const limit = await autoCallLimit(draft._id, draft.phoneNumber, (await callSettings()).dailyLimit);
     if (limit) return limit;
   }
   const [settings, engineKey, geminiKey] = await Promise.all([callSettings(), loadEngineKey(), loadGeminiKey()]);
   if (!settings.connected || !engineKey) return "The call engine is not connected.";
-  if (!geminiKey) return "Add a Gemini key on the Dalal Chat page first.";
+  if (!geminiKey) return "Add a Gemini key on the Advance AI page first.";
 
   const before = draft.confirmationCall;
   const attempts = (before?.attempts ?? 0) + 1;
@@ -135,6 +159,7 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
     { timestamps: false },
   );
   if (!claimed) return "A call to this customer is on its way already.";
+  await noteCall(conversationOf(draft), ref, !byStaff);
   pingInbox();
   await planCheck(ref);
   try {
@@ -155,9 +180,15 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
       { $set: { "confirmationCall.status": "PENDING" } },
       { timestamps: false },
     );
+    // Of no use later.
+    if (!(await loadRestriction())) void tellStep(draft, {
+      text: "আপনার অর্ডারটি কনফার্ম করতে এখন কল দিচ্ছি। কলটা ধরবেন, প্লিজ।",
+      latin: "Apnar order ta confirm korte ekhon call dicchi. Call ta dhorben, please.",
+    });
     return null;
   } catch (error: any) {
     const problem = error instanceof CallEngineError ? error.message : "The call could not be placed.";
+    await noteCallStatus(ref, "FAILED", problem);
     await failed(draft, problem);
     return problem;
   }
@@ -184,19 +215,38 @@ const recover = async (ref: string) => {
     { $set: { "confirmationCall.status": "FAILED", "confirmationCall.reason": NOT_SENT } },
     { timestamps: false },
   ).lean();
+  await noteCallStatus(ref, "FAILED", NOT_SENT);
   if (!draft) return recoverOrderCall(ref);
   const problem = await callAbout({ _id: String(draft._id) }, true);
   if (problem) await tellPanel(draft, "Confirmation call failed", `${draft.name} (${draft.phoneNumber}): ${problem}`, "warning");
 };
 
+/** The customer was promised this call, so staff hear of it when it cannot be made. */
+const callAsAsked = async (job: { sessionId: string; callAt: number }, enabled: boolean) => {
+  const draft: any = await IncompleteOrders.findOneAndUpdate(
+    { sessionId: job.sessionId, callAt: new Date(job.callAt) },
+    { $unset: { callAt: 1 } },
+    { timestamps: false },
+  ).lean();
+  // They chose another time, or the order was settled.
+  if (!draft || draft.status !== "Pending") return;
+  const problem = enabled ? await callAbout({ sessionId: job.sessionId }, false, true) : "Automatic calls are off.";
+  if (problem) await callTeam(conversationOf(draft), "A customer waits for the call they asked for", `Call ${draft.phoneNumber} now. ${problem}`);
+};
+
 const runJob = async (job: CallJob) => {
   if ("checkRef" in job) return recover(job.checkRef);
   const settings = await callSettings();
+  if ("callAt" in job) {
+    const wait = waitForHours(Date.now(), settings.fromHour, settings.toHour);
+    return wait > 0 ? void (await addJob(job, wait + 1000)) : callAsAsked(job, settings.enabled);
+  }
   const isOrder = "orderId" in job;
   if (!(isOrder ? settings.websiteEnabled : settings.enabled)) return;
   if (!isOrder) {
-    const draft: any = await IncompleteOrders.findOne({ sessionId: job.sessionId }).select("updatedAt").lean();
-    if (!draft || Number(draft.updatedAt) > job.updatedAt) return;
+    const draft: any = await IncompleteOrders.findOne({ sessionId: job.sessionId }).select("updatedAt callAt").lean();
+    // A customer who named a time is called then.
+    if (!draft || Number(draft.updatedAt) > job.updatedAt || Number(draft.callAt ?? 0) > Date.now()) return;
   }
   const wait = waitForHours(Date.now(), settings.fromHour, settings.toHour);
   if (wait > 0) {
@@ -263,22 +313,27 @@ export const recordCall = async (data: any): Promise<void> => {
   const reason = typeof data.failure_reason === "string" ? data.failure_reason.slice(0, 200) : "";
   const draft: any = await IncompleteOrders.findOneAndUpdate(
     { "confirmationCall.ref": ref, "confirmationCall.status": { $in: ACTIVE_STATUSES } },
-    { $set: { "confirmationCall.status": status, "confirmationCall.reason": reason } },
+    {
+      $set: { "confirmationCall.status": status, "confirmationCall.reason": reason },
+      ...(status === "ANSWERED" ? { $min: { "confirmationCall.answeredAt": new Date() } } : {}),
+    },
     { timestamps: false, new: true },
   )
     .populate("products.productDetails", "name discountPrice isAvailable")
     .lean();
+  await noteCallStatus(ref, status, reason);
   if (!draft) return recordOrderCall(ref, status, reason);
   pingInbox();
   if (ACTIVE_STATUSES.includes(status)) return;
 
   const who = `${draft.name} (${draft.phoneNumber})`;
+  const talked = talkTime(draft.confirmationCall.answeredAt);
   if (status === "CONFIRMED") {
     const orderId = await finishOrder(draft, "by phone");
     if (orderId) {
       await writeTo(draft, {
-        text: `ধন্যবাদ! আপনার অর্ডারটি কনফার্ম হয়েছে। অর্ডার নম্বর ${orderId}।`,
-        latin: `Dhonnobad! Apnar order ta confirm hoyeche. Order number ${orderId}.`,
+        text: `ধন্যবাদ! আপনার অর্ডারটি কনফার্ম হয়েছে। অর্ডার নম্বর ${orderId}।${talked.text}`,
+        latin: `Dhonnobad! Apnar order ta confirm hoyeche. Order number ${orderId}.${talked.latin}`,
       });
     }
     return;
@@ -286,9 +341,19 @@ export const recordCall = async (data: any): Promise<void> => {
   if (status === "HOLD") {
     // Emails too, like every customer who needs a person.
     await callTeam(conversationOf(draft), "A customer asked for a person in the call", `Call ${draft.phoneNumber} about the order`);
+    await tellStep(draft, {
+      text: `আপনি আমাদের একজনের সাথে কথা বলতে চেয়েছেন।${talked.text} আমাদের একজন প্রতিনিধি আপনাকে কল করবেন।`,
+      latin: `Apni amader ekjoner shathe kotha bolte cheyechen.${talked.latin} Amader ekjon protinidhi apnake call korben.`,
+    });
     return;
   }
-  if (status === "CANCELLED") return tellPanel(draft, "Order cancelled by phone", `${who} pressed 2.`, "warning");
+  if (status === "CANCELLED") {
+    await tellStep(draft, {
+      text: `কলে আপনি অর্ডারটি বাতিল করেছেন।${talked.text} ভুল হয়ে থাকলে এখানে লিখুন।`,
+      latin: `Call e apni order ta batil korechen.${talked.latin} Bhul hoye thakle ekhane likhun.`,
+    });
+    return tellPanel(draft, "Order cancelled by phone", `${who} pressed 2.`, "warning");
+  }
   const next = mayConfirmInChat(status) ? await askInChat(draft, status) : "";
   if (status === "FAILED") return tellPanel(draft, "Confirmation call failed", `${who}: ${reason || "no reason given"}.${next}`, "warning");
   return tellPanel(draft, "No answer to the confirmation call", `${who} did not answer or chose nothing.${next}`, "warning");

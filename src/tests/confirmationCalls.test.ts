@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { isFromEngine } from "../calls/engine";
 import { summarize } from "../calls/recent";
-import { orderFromDraft, spokenItems, whyNotCallOrder, callForAi, fingerprintOf, waitForHours, whyNotCall } from "../calls/rules";
+import { callbackTime, spokenTime, orderFromDraft, spokenItems, whyNotCallOrder, callForAi, fingerprintOf, waitForHours, whyNotCall } from "../calls/rules";
 
 const now = Date.parse("2026-12-26T06:00:00Z"); // noon in Dhaka
 const draft = (patch: object = {}) => ({
@@ -119,4 +119,17 @@ test("a call that got no further may be placed again: soon when it never left th
   assert.equal(whyNotCallOrder(order("PENDING", 15), true), blocked);
   assert.equal(whyNotCallOrder(order("RINGING", 5), true), blocked);
   assert.equal(whyNotCallOrder(order("RINGING", 7), true), null);
+});
+
+test("a customer is called at the time they asked for, within the hours", () => {
+  // 5 PM in Bangladesh.
+  const now = Date.parse("2026-12-27T17:00:00+06:00");
+  const ask = (time: unknown, until?: unknown) => callbackTime(time, until, now, 10, 21);
+  assert.equal(Number(ask("2026-12-27 17:30")), now + 30 * 60 * 1000);
+  assert.deepEqual([ask("2026-12-27 16:55"), ask("now"), ask("2026-12-27 16:00", "2026-12-27 18:00")].map(Number), [now, now, now]);
+  assert.equal(spokenTime(ask("2026-12-28 10:30") as Date).replace(/\s/g, " "), "Mon, Dec 28, 10:30 AM");
+  for (const [time, why] of [["2026-12-27 22:00", /between 10 AM and 9 PM/], ["2026-12-27 12:00", /over/], ["2027-02-01 12:00", /week/], ["5 tay", /YYYY/], [undefined, /YYYY/]] as const) {
+    const answer = ask(time);
+    assert.match("problem" in answer ? answer.problem : "", why);
+  }
 });
