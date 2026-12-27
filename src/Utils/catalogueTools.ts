@@ -19,6 +19,7 @@ export type Card = {
   price: number;
   discountPrice: number;
   mainImageUrl: string;
+  images?: string[];
   brand: string;
   productCategory: string;
   isAvailable: boolean;
@@ -36,6 +37,7 @@ const toCard = (p: any): Card => ({
   price: p.price,
   discountPrice: p.discountPrice,
   mainImageUrl: p.mainImageUrl,
+  ...(p.images?.length ? { images: p.images } : {}),
   brand: p.brand,
   productCategory: p.productCategory,
   isAvailable: Boolean(p.isAvailable),

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "crypto";
 import { decryptSecret, encryptSecret } from "../messenger/secrets";
-import { buildCarousel, isValidSignature, splitText } from "../messenger/metaApi";
+import { buildCarousel, buildOrderCard, isValidSignature, splitText } from "../messenger/metaApi";
 import type { Card } from "../Utils/catalogueTools";
 
 const card = (i: number, name = `Product ${i}`): Card => ({
@@ -55,4 +55,22 @@ test("a card without a full https picture address is sent without a picture", ()
   const element = (base: string) => buildCarousel([card], "https://shop.test", base).attachment.payload.elements[0] as any;
   assert.equal("image_url" in element(""), false);
   assert.equal(element("https://img.test").image_url, "https://img.test/products/x.jpg");
+});
+
+test("a product picture is shown whole, in the storefront's square frame", () => {
+  const card = { id: "1", slug: "x", name: "X", price: 10, discountPrice: 0, mainImageUrl: "products/1797245735099" } as any;
+  const { payload } = buildCarousel([card], "https://shop.test/", "https://img.test").attachment;
+  assert.equal(payload.image_aspect_ratio, "square");
+  assert.equal((payload.elements[0] as any).image_url, "https://shop.test/card-image/1797245735099");
+});
+
+test("the order card keeps Meta's limits in both scripts", () => {
+  const product = { mainImageUrl: "products/1797245735099" } as any;
+  for (const bangla of [true, false]) {
+    const [element] = buildOrderCard({ products: [product], lines: [{ name: "n".repeat(100), quantity: 2 }], total: 4010, delivery: 120 }, bangla, "https://shop.test", "").attachment.payload.elements as any[];
+    assert.match(element.title, /৳4,010/);
+    assert.ok(element.title.length <= 80 && element.subtitle.length <= 80);
+    assert.equal(element.image_url, "https://shop.test/card-image/1797245735099?order=1");
+    assert.ok(element.buttons.length === 3 && element.buttons.every((b: any) => b.title.length <= 20));
+  }
 });

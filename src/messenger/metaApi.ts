@@ -77,14 +77,57 @@ const fit = (text: string) => (text.length > MAX_CARD_TEXT ? `${text.slice(0, MA
 const imageUrl = (key: string, base: string) =>
   !key || /^https?:\/\//.test(key) ? key : `${base.replace(/\/+$/, "")}/${key.replace(/^\/+/, "")}`;
 
+/** The storefront draws the whole saree in a square frame: Messenger crops a tall photo to a strip. */
+export const cardImage = (key: string, storefrontUrl: string, imageBaseUrl: string, order = false) => {
+  const own = /^products\/(\d{10,16})$/.exec(key)?.[1];
+  return own ? `${storefrontUrl.replace(/\/+$/, "")}/card-image/${own}${order ? "?order=1" : ""}` : imageUrl(key, imageBaseUrl);
+};
+
+/** An order as its card shows it. The amounts are the shop's own, never the model's. */
+export interface OrderCard {
+  /** The products, for the inbox and the AI's memory. */
+  products: Card[];
+  lines: { name: string; quantity: number }[];
+  /** With delivery. */
+  total: number;
+  delivery: number;
+}
+
+const taka = (amount: number) => `৳${Math.round(amount).toLocaleString("en-US")}`;
+
+export const buildOrderCard = (order: OrderCard, bangla: boolean, storefrontUrl: string, imageBaseUrl: string) => {
+  const image = cardImage(order.products[0]?.mainImageUrl ?? "", storefrontUrl, imageBaseUrl, true);
+  const items = order.lines.map((l) => `${l.quantity} x ${l.name}`).join(", ");
+  const say = bangla
+    ? { title: `মোট ${taka(order.total)} (ডেলিভারি ${taka(order.delivery)} সহ)`, buttons: ["সব ঠিক আছে", "ঠিকানা বদলাব", "অর্ডার বদলাব"] }
+    : { title: `Mot ${taka(order.total)} (delivery ${taka(order.delivery)} shoho)`, buttons: ["Shob thik ache", "Thikana bodlabo", "Order bodlabo"] };
+  return {
+    attachment: {
+      type: "template",
+      payload: {
+        template_type: "generic",
+        image_aspect_ratio: "square",
+        elements: [{
+          title: fit(say.title),
+          subtitle: fit(items),
+          ...(image.startsWith("https://") ? { image_url: image } : {}),
+          // The title comes back as the customer's message.
+          buttons: say.buttons.map((title) => ({ type: "postback" as const, title, payload: "order-card" })),
+        }],
+      },
+    },
+  };
+};
+
 export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl: string) => ({
   attachment: {
     type: "template",
     payload: {
       template_type: "generic",
+      image_aspect_ratio: "square",
       elements: cards.slice(0, MAX_CARDS).map((card) => {
         const url = `${storefrontUrl.replace(/\/+$/, "")}/product/${encodeURIComponent(card.slug)}`;
-        const image = imageUrl(card.mainImageUrl, imageBaseUrl);
+        const image = cardImage(card.mainImageUrl, storefrontUrl, imageBaseUrl);
         return {
           title: fit(card.name),
           subtitle: fit(`৳${Math.round(card.discountPrice || card.price || 0).toLocaleString("en-US")}`),
@@ -126,16 +169,26 @@ export const sendFile = async (
 
 export const sendText = (c: PageAccess, psid: string, text: string) => send(c, psid, { text });
 
+const STOREFRONT = process.env.STOREFRONT_URL || "https://bongoboti.com";
+const IMAGE_BASE = process.env.PRODUCT_IMAGE_BASE_URL || "";
+
+/** Meta's docs no longer name the square shape, so without it the card must still go out. */
+const sendSquare = async (c: PageAccess, psid: string, message: { attachment: { type: string; payload: any } }) => {
+  try {
+    return await send(c, psid, message);
+  } catch (error: any) {
+    // 100: a parameter was refused, so nothing was sent.
+    if (error?.code !== 100) throw error;
+    const { image_aspect_ratio: _shape, ...payload } = message.attachment.payload;
+    return send(c, psid, { attachment: { ...message.attachment, payload } });
+  }
+};
+
 export const sendCards = (c: PageAccess, psid: string, cards: Card[]) =>
-  send(
-    c,
-    psid,
-    buildCarousel(
-      cards,
-      process.env.STOREFRONT_URL || "https://bongoboti.com",
-      process.env.PRODUCT_IMAGE_BASE_URL || "",
-    ),
-  );
+  sendSquare(c, psid, buildCarousel(cards, STOREFRONT, IMAGE_BASE));
+
+export const sendOrderCard = (c: PageAccess, psid: string, order: OrderCard, bangla: boolean) =>
+  sendSquare(c, psid, buildOrderCard(order, bangla, STOREFRONT, IMAGE_BASE));
 
 /** Only a nicety, so a failure is ignored. */
 export const sendTyping = async (c: PageAccess, psid: string): Promise<void> => {

@@ -2,6 +2,7 @@ import type { Card } from "../Utils/catalogueTools";
 import type { AgentReply } from "./agent";
 import type { Attachment } from "./events";
 import type { Photo } from "./knowledge";
+import type { OrderCard } from "./metaApi";
 
 /** Against somebody playing with the AI. A long real chat stays below it. */
 const MAX_REPLIES_PER_HOUR = 60;
@@ -27,6 +28,7 @@ export interface ReplyDeps {
   sendText(conversationId: string, text: string): Promise<void>;
   sendCards(conversationId: string, cards: Card[]): Promise<void>;
   sendPhotos(conversationId: string, photos: Photo[]): Promise<void>;
+  sendOrder(conversationId: string, order: OrderCard, bangla: boolean): Promise<void>;
   markAnswered(conversationId: string, messageId: string): Promise<void>;
   /** Tells the admins. False when they knew already. The AI stays on. */
   handover(conversationId: string, reason: string): Promise<boolean>;
@@ -84,6 +86,7 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
     // The text last: it asks for the order, and stays in sight above the keyboard.
     if (reply.cards.length) await deps.sendCards(conversationId, reply.cards);
     if (reply.photos?.length) await deps.sendPhotos(conversationId, reply.photos);
+    if (reply.order) await deps.sendOrder(conversationId, reply.order, /[\u0980-\u09ff]/.test(reply.text));
     if (reply.text.trim()) await deps.sendText(conversationId, reply.text.trim());
   } catch (error: any) {
     return handOver(`Meta did not accept the AI's reply: ${String(error?.message ?? "").slice(0, 200)}`);

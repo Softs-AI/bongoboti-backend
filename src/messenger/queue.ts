@@ -12,7 +12,7 @@ import { runAgent } from "./agent";
 import { emailStaff } from "./alerts";
 import { readAttachments } from "./files";
 import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
-import { sendCards, sendFile, sendText, sendTyping, splitText } from "./metaApi";
+import { sendCards, sendFile, sendOrderCard, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_TIMEOUT_MS } from "./models";
 import { planCall } from "../calls/plan";
 import { confirmInChat } from "../calls/queue";
@@ -184,11 +184,18 @@ const deps: ReplyDeps = {
   },
   async sendPhotos(conversationId, photos) {
     const { connection, conversation } = await target(conversationId);
-    for (const { key, note } of photos) {
-      const mimeType = key.endsWith(".png") ? "image/png" : "image/jpeg";
-      const mid = await sendFile(connection, conversation.psid, { type: "image", mimeType, name: key.split("/").pop() ?? "photo", data: await loadPhoto(key) });
-      await storeOutgoing({ conversationId, mid, from: "ai", attachments: [{ type: "image", url: key }], heard: `[photo sent: ${note || "the product"}]` });
+    for (const { key, note, product } of photos) {
+      const { data, mimeType } = await loadPhoto(key);
+      const mid = await sendFile(connection, conversation.psid, { type: "image", mimeType, name: key.split("/").pop() ?? "photo", data });
+      await storeOutgoing({ conversationId, mid, from: "ai", attachments: [{ type: "image", url: key }], heard: `[photo sent${product ? ` of ${product}` : ""}: ${note || "the product"}]` });
     }
+    pingInbox();
+  },
+  async sendOrder(conversationId, order, bangla) {
+    const { connection, conversation } = await target(conversationId);
+    const mid = await sendOrderCard(connection, conversation.psid, order, bangla);
+    const items = order.lines.map((l) => `${l.quantity} x ${l.name}`).join(", ");
+    await storeOutgoing({ conversationId, mid, from: "ai", products: order.products, heard: `[order card sent: ${items}, delivery ${order.delivery} BDT, total ${order.total} BDT]` });
     pingInbox();
   },
   async think(conversationId) {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, lettersOf, runAgent, strangeCodes } from "../messenger/agent";
+import { FOREIGN_LETTERS, lettersOf, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
@@ -18,6 +18,7 @@ const setup = (patch: Partial<ReplyDeps> = {}) => {
     sendText: async (_c, text) => { log.texts.push(text); },
     sendCards: async () => { log.cards++; },
     sendPhotos: async (_c, photos) => { log.photos.push(...photos.map((p) => p.key)); },
+    sendOrder: async (_c, order) => { log.texts.push(`card ${order.total}`); },
     markAnswered: async (_c, id) => { log.saved.push(id); },
     handover: async (_c, reason) => { log.handovers.push(reason); return true; },
     readFiles: async () => undefined,
@@ -162,6 +163,41 @@ test("the agent sends the saved photos it chose", async () => {
   assert.ok(pickPhotos("B", [1], new Map()).isError);
 });
 
+test("a promise to find out is not sent before staff know", async () => {
+  const asked: string[] = [];
+  const { client } = clientOf(
+    { content: "Ojon ta jene janacchi" },
+    { content: null, tool_calls: [callOf("tell_team", { question: "Is Friday open?" })] },
+    { content: "Ojon ta jene janacchi" },
+  );
+  const reply = await runAgent({ ...base, client, tools: { ...tools, tellTeam: async (q: string) => { asked.push(q); } } });
+  assert.deepEqual([asked, reply.text], [["Is Friday open?"], "Ojon ta jene janacchi"]);
+});
+
+test("a saved order goes out as a card before the text", async () => {
+  const order = { products: [], lines: [{ name: "Saree", quantity: 1 }], total: 4010, delivery: 120 };
+  const { client } = clientOf({ content: null, tool_calls: [callOf("save_order_draft", {})] }, { content: "Naam Rima" });
+  const reply = await runAgent({ ...base, client, tools: { ...tools, saveDraft: async () => ({ content: "Saved", order }) } });
+  const { deps, log } = setup({ think: async () => reply });
+  assert.equal(await answerConversation(job, deps), "sent");
+  assert.deepEqual(log.texts, ["card 4010", "Naam Rima"]);
+});
+
+test("staff are not asked about a product before it was looked up", async () => {
+  const asked: string[] = [];
+  const ask = { content: null, tool_calls: [callOf("tell_team", { question: "Border photo?" })] };
+  const { client, seen } = clientOf(ask, { content: null, tool_calls: [callOf("get_product_details", { slug: "a" })] }, { content: null, tool_calls: [callOf("show_photos", { product_id: "A", photos: [2] })] }, { content: "Ei je border ta" });
+  const reply = await runAgent({ ...base, client, tools: { ...tools, tellTeam: async (q: string) => { asked.push(q); } } });
+  assert.deepEqual([asked, reply.photos?.length], [[], 1]);
+  assert.match(seen[1].messages.at(-1).content, /Not passed on yet/);
+});
+
+test("the AI is told to answer all of several messages", () => {
+  const say = (role: string, content: string) => ({ role, content });
+  assert.equal(openMessages([say("assistant", "Ji"), say("user", "dam koto")]), "");
+  assert.match(openMessages([say("user", "hi"), say("assistant", "Ji"), say("user", "2 ta sari dew"), say("user", "chobi den")]), /sent 2 messages.*2 ta sari dew.*chobi den/);
+});
+
 test("product knowledge takes only photos that were uploaded for it", () => {
   const key = "others/knowledge-123e4567-e89b-42d3-a456-426614174000.jpg";
   assert.deepEqual(readKnowledge({ text: " Pure silk ", photos: [{ key, note: " border " }] }), { text: "Pure silk", photos: [{ key, note: "border" }] });
@@ -209,9 +245,10 @@ test("a question for the team does not stop the AI", async () => {
   const { client } = clientOf(
     { content: null, tool_calls: [callOf("tell_team", { question: "Is there a showroom?" })] },
     { content: "Our team will tell you" },
+    { content: "Ami jene janacchi" },
   );
   const result = await runAgent({ ...base, client, tools: { ...tools, tellTeam: async (q) => { asked.push(q); } } });
-  assert.deepEqual([asked, result.text, result.handover], [["Is there a showroom?"], "Our team will tell you", undefined]);
+  assert.deepEqual([asked, result.text, result.handover], [["Is there a showroom?"], "Ami jene janacchi", undefined]);
 });
 
 test("the handover is written in the customer's letters", async () => {
@@ -224,7 +261,7 @@ test("a model that never stops calling tools ends in a handover", async () => {
   const loop = Array.from({ length: 10 }, () => ({ content: null, tool_calls: [callOf("search_products", { query: "x" })] }));
   const { client, seen } = clientOf(...loop);
   assert.ok((await runAgent({ ...base, client })).handover);
-  assert.equal(seen.length, 6);
+  assert.equal(seen.length, 10);
 });
 
 test("only the customer's own order number counts as theirs", () => {

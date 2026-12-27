@@ -8,6 +8,7 @@ import { normaliseBdPhone } from "../Utils/phoneNumber";
 import { callForAi } from "../calls/rules";
 import { isInsideDhaka } from "./place";
 import type { ToolOutcome } from "../Utils/catalogueTools";
+import type { OrderCard } from "./metaApi";
 
 const MAX_QUANTITY = 20;
 const RECENT_ORDER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -19,6 +20,9 @@ export interface DraftProduct {
   price: number;
   discountPrice: number;
   isAvailable: boolean;
+  id?: string;
+  slug?: string;
+  mainImageUrl?: string;
 }
 
 export interface Draft {
@@ -101,7 +105,7 @@ export const quoteItems = (items: unknown, products: Map<string, DraftProduct>, 
 
 const productsFor = async (items: unknown): Promise<Map<string, DraftProduct>> => {
   const ids = (Array.isArray(items) ? items : []).map((i: any) => String(i?.product_id ?? ""));
-  const found = await Product.find({ id: { $in: ids } }).select("id name price discountPrice isAvailable").lean();
+  const found = await Product.find({ id: { $in: ids } }).select("id slug name price discountPrice isAvailable mainImageUrl").lean();
   return new Map(found.map((p: any) => [p.id, { ...p, _id: String(p._id), isAvailable: Boolean(p.isAvailable) }]));
 };
 
@@ -216,12 +220,26 @@ export const settleTotal = async (draft: any): Promise<Settled> => {
   return chargeText(draft.deliveryAddress, subtotal, insideDhaka);
 };
 
+const orderCard = (draft: Draft, products: Map<string, DraftProduct>, total: number, delivery: number): OrderCard => {
+  const chosen = draft.products.flatMap(({ productDetails, quantity }) => {
+    const product = [...products.values()].find((p) => p._id === productDetails);
+    return product ? [{ product, quantity }] : [];
+  });
+  return {
+    products: chosen.map(({ product: p }) => ({ _id: p._id, id: p.id ?? "", slug: p.slug ?? "", name: p.name, price: p.price, discountPrice: p.discountPrice, mainImageUrl: p.mainImageUrl ?? "", brand: "", productCategory: "", isAvailable: true, variants: [] })),
+    lines: chosen.map(({ product, quantity }) => ({ name: product.name, quantity })),
+    total,
+    delivery,
+  };
+};
+
 /** Saves or updates the conversation's one draft. An admin turns it into an order. */
 export const saveDraft = async (
   conversationId: string,
   input: any,
-): Promise<ToolOutcome & { created?: boolean; draft?: Draft }> => {
-  const checked = checkDraft(input, await productsFor(input?.items));
+): Promise<ToolOutcome & { created?: boolean; draft?: Draft; order?: OrderCard }> => {
+  const products = await productsFor(input?.items);
+  const checked = checkDraft(input, products);
   if (!checked.ok) return { content: checked.problem, isError: true };
   // The model often leaves this out, and without it there is no total.
   const address = checked.draft.deliveryAddress;
@@ -254,11 +272,12 @@ export const saveDraft = async (
     content: `Saved, not confirmed. ${sums} ${
       fields.deliveryAddress
         ? total
-          ? "Repeat the products, name, mobile number, address, delivery charge (and that it is for inside or outside Dhaka) and total, and say they will get a call to confirm."
+          ? "An order card with the products, delivery charge and total is sent before your text, so do not repeat those. Repeat only the name, mobile number and address, ask them to tell you if anything is wrong, and say they will get a call to confirm."
           : "The address does not show whether it is in Dhaka city: ask the customer for the area and district, then save again."
         : "The delivery address is still missing: ask for it, then save again."
     }`,
     created: !existing,
     draft: checked.draft,
+    ...(total && typeof place === "boolean" ? { order: orderCard(checked.draft, products, total.totalAmount, chargeFor(place)) } : {}),
   };
 };

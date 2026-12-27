@@ -12,12 +12,15 @@ const MAX_SENT_PHOTOS = 4;
 /** The AI gets more of the description than the website's chat does. */
 const MAX_DETAILS = 3000;
 export const KNOWLEDGE_FOLDER = "others/knowledge-";
+const PAGE_PHOTO_KEY = /^products\/[\w.-]+$/;
 /** Only what our own upload made, so no other file of the bucket can be sent to a customer. */
 const PHOTO_KEY = /^others\/knowledge-[0-9a-f-]{36}\.(jpg|png)$/;
 
 export interface Photo {
   key: string;
   note: string;
+  /** The product's name, for the AI's memory. */
+  product?: string;
 }
 
 /** What staff sent, checked. A string says what is wrong. */
@@ -45,12 +48,16 @@ export const detailsWithKnowledge = async (
   const details = JSON.parse(outcome.content);
   const card = known.get(details.id);
   const extra = card && (await ProductKnowledge.findOne({ product: card._id }).lean());
-  if (extra?.photos.length) photos.set(details.id, extra.photos);
+  // Without photos from staff, the pictures of the product page.
+  const pagePhotos = card ? [card.mainImageUrl, ...(card.images ?? [])].filter((key) => PAGE_PHOTO_KEY.test(key)) : [];
+  const found: Photo[] = (extra?.photos.length ? extra.photos : pagePhotos.map((key) => ({ key, note: "the whole saree as on its card, not a close-up" })))
+    .map(({ key, note }) => ({ key, note, product: details.name }));
+  if (found.length) photos.set(details.id, found);
   return {
     content: JSON.stringify({
       ...details,
       ...(extra?.text ? { more_from_our_team: extra.text } : {}),
-      photos: (extra?.photos ?? []).map((p, i) => ({ number: i + 1, shows: p.note || "the product" })),
+      photos: found.map((p, i) => ({ number: i + 1, shows: p.note || "the product" })),
     }),
   };
 };
@@ -65,8 +72,10 @@ export const pickPhotos = (productId: unknown, numbers: unknown, found: Map<stri
   return { content: `These are sent before your text: ${photos.map((p) => p.note || "the product").join("; ")}.`, photos };
 };
 
-export const loadPhoto = async (key: string): Promise<Buffer> => {
-  const { Body } = await s3Config.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
+/** Product pictures have no file ending, so the type comes from the storage. */
+export const loadPhoto = async (key: string): Promise<{ data: Buffer; mimeType: string }> => {
+  const { Body, ContentType } = await s3Config.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
   if (!Body) throw new Error("The photo is gone");
-  return Buffer.from(await Body.transformToByteArray());
+  const mimeType = key.endsWith(".png") ? "image/png" : key.endsWith(".jpg") ? "image/jpeg" : ContentType || "image/jpeg";
+  return { data: Buffer.from(await Body.transformToByteArray()), mimeType };
 };
