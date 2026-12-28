@@ -14,7 +14,7 @@ const router = Router();
 router.get("/orders", TokenVerify, AdminVerify, getAllCouponOrders);
 router.get("/get-all", TokenVerify, AdminVerify, getAllCoupons);
 router.post("/add-new", TokenVerify, AdminVerify, addNewCoupon);
-router.get("/single/:couponCode", TokenVerify, getSingleCouponDetailsByCode);
+router.get("/single/:couponCode", TokenVerify, AdminVerify, getSingleCouponDetailsByCode);
 router.patch(
   "/update/:couponId",
   TokenVerify,

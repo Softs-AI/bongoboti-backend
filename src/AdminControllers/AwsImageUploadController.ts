@@ -84,8 +84,16 @@ export const uploadVideoOnAws = async (req: any, res: any) => {
   }
 };
 
+/** Roles that manage images; the others may only remove their own picture. */
+const IMAGE_ROLES = ["super-admin", "admin", "manager", "content-manager"];
+
 export const deleteProductImageFromAws = async (req: any, res: any) => {
-  const { key } = req.body;
+  const { key, user } = req.body;
+  if (!IMAGE_ROLES.includes(user?.role) && (!key || key !== user?.profilePicture)) {
+    return res
+      .status(403)
+      .json({ success: false, message: "You can only delete your own picture" });
+  }
   const command = new DeleteObjectCommand({
     Bucket: S3_BUCKET,
     Key: key,

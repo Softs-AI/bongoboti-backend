@@ -3,6 +3,7 @@ import bcrypt from "bcrypt";
 import { RequestHandler } from "express";
 import AdminSession from "../AdminModels/AdminSessionModel";
 import AffiliateUsers from "../AdminModels/AffiliateUserModel";
+import { ADMIN_ROLES } from "../Middleware/adminAccess";
 import Users from "../Models/UserModels";
 import {
   ADMIN_SESSION_TTL_MS,
@@ -73,11 +74,14 @@ export const verifyAdminUser: RequestHandler = async (req, res) => {
 };
 
 export const makeNewAdmin: RequestHandler = async (req, res) => {
-  const { userId, role } = req.body;
+  const { userId, role = "admin" } = req.body;
+  if (role !== "user" && !ADMIN_ROLES.includes(role)) {
+    return res.status(400).json({ message: "Choose a valid role" });
+  }
   try {
     const user = await Users.findOne({ _id: userId });
     if (user) {
-      user.role = role || "admin";
+      user.role = role;
 
       // If user is now a collaborator, check if earnings model exists — if not, create it
       if (user.role === "collaborator") {

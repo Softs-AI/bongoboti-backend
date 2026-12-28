@@ -1,5 +1,6 @@
 import { HttpStatusCode } from "axios";
 import Users from "../Models/UserModels";
+import { adminRoutePath, canCallAdminRoute } from "./adminAccess";
 
 const AdminVerify = async (req: any, res: any, next: any): Promise<void> => {
   try {
@@ -15,6 +16,12 @@ const AdminVerify = async (req: any, res: any, next: any): Promise<void> => {
       return res.status(HttpStatusCode.Forbidden).json({
         success: false,
         message: "He he you are not an admin",
+      });
+    }
+    if (!canCallAdminRoute(dbUserDoc.role, req.method, adminRoutePath(req))) {
+      return res.status(HttpStatusCode.Forbidden).json({
+        success: false,
+        message: "Your role does not have access to this",
       });
     }
     req.body.user = dbUserDoc;

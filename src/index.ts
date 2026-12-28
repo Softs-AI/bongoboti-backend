@@ -98,6 +98,10 @@ const corsOptions = {
 app.use(cors(corsOptions)); // Apply CORS middleware
 
 app.use(errorHandler);
+// The courier and POS webhooks may carry their secret in the address.
+morgan.token("url", (req: any) =>
+  String(req.originalUrl || req.url).replace(/([?&]token=)[^&]*/gi, "$1***")
+);
 // Meta's webhook check carries the verify token in its address.
 app.use(morgan("tiny", { skip: (req: any) => req.originalUrl.startsWith("/v1/messenger/webhook") }));
 // Samples latency/error rate for the admin System Health page.

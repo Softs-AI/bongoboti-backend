@@ -22,6 +22,7 @@ import {
 } from "../AdminControllers/AdminOrdersController";
 import TokenVerify from "../Middleware/TokenVerify";
 import AdminVerify from "../Middleware/adminVerify";
+import PosWebhookVerify from "../Middleware/posWebhookVerify";
 const router = Router();
 
 router.get("/get-all", TokenVerify, AdminVerify, getAdminOrderList);
@@ -91,6 +92,6 @@ router.patch(
 );
 
 router.post("/send-order-to-pos", TokenVerify, AdminVerify, submitOrderToPos);
-router.post("/sync-status-with-pos", syncOrderStatusWithPos);
+router.post("/sync-status-with-pos", PosWebhookVerify, syncOrderStatusWithPos);
 
 export default router;

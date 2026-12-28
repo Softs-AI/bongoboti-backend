@@ -1,5 +1,5 @@
 import axios from "axios";
-import { timingSafeEqual } from "crypto";
+import { isSameSecret } from "../Utils/secrets";
 import { RequestHandler } from "express";
 import Courier from "../AdminModels/CourierModel";
 import { CARRYBEE_BASE_URL } from "../Config";
@@ -458,13 +458,6 @@ export const getCarrybeeParcelInfo: RequestHandler = async (req, res) => {
 /* -------------------------------------------------------------------------- */
 
 const SECRET_HEADER = "X-CB-Webhook-Integration-Header";
-
-const isSameSecret = (expected?: string, received?: unknown) => {
-  if (!expected || typeof received !== "string") return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(received);
-  return a.length === b.length && timingSafeEqual(a, b);
-};
 
 /** Carrybee events meaning the parcel has left the shop but is not settled. */
 const CARRYBEE_IN_TRANSIT_EVENTS = new Set([

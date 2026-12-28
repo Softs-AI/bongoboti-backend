@@ -1,5 +1,5 @@
 import axios from "axios";
-import { timingSafeEqual } from "crypto";
+import { isSameSecret } from "../Utils/secrets";
 import { RequestHandler } from "express";
 import Courier from "../AdminModels/CourierModel";
 import { REDX_BASE_URL } from "../Config";
@@ -336,13 +336,6 @@ export const getRedxParcelInfo: RequestHandler = async (req, res) => {
   } catch (error: any) {
     return sendRedxError(res, error, "Failed to get RedX parcel info");
   }
-};
-
-const isSameSecret = (expected?: string, received?: unknown) => {
-  if (!expected || typeof received !== "string") return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(received);
-  return a.length === b.length && timingSafeEqual(a, b);
 };
 
 // RedX statuses meaning the parcel has left the shop but is not settled yet.

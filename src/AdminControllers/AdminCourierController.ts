@@ -4,9 +4,16 @@ import { AddNewHistory } from "../Utils/HistoryUtils";
 import { HttpStatusCode } from "axios";
 import crypto from "crypto";
 
+/** Only the Couriers page, open to these roles, needs the saved credentials. */
+const CREDENTIAL_ROLES = ["super-admin", "admin"];
+const CREDENTIAL_FIELDS =
+  "-apiKey -apiSecret -username -password -clientContext -webhookSecret";
+
 export const getAllCouriers: RequestHandler = async (req, res) => {
   try {
-    const couriers = await Courier.find({}).sort({ nickname: 1 });
+    const couriers = await Courier.find({})
+      .select(CREDENTIAL_ROLES.includes(req.body?.user?.role) ? "" : CREDENTIAL_FIELDS)
+      .sort({ nickname: 1 });
 
     res.status(200).json({
       message: "Couriers retrieved successfully",
