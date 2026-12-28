@@ -9,11 +9,11 @@ import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import { S3_BUCKET } from "../Config";
 import { emailStaff } from "../messenger/alerts";
-import { canReply } from "../messenger/events";
+import { canStaffReply } from "../messenger/events";
 import { mimeTypeOf } from "../messenger/files";
 import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
-import { createOrderTemplates } from "../messenger/orderUpdates";
+import { createOrderTemplates, sendLateUpdate } from "../messenger/orderUpdates";
 import { readPeriod } from "../messenger/performance";
 import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
 import { messengerReport } from "../messenger/report";
@@ -122,7 +122,7 @@ export const getConversation: RequestHandler = async (req, res) => {
       conversation,
       messages: await withQuotes(id, messages.slice(0, MESSAGES_PAGE).reverse()),
       hasOlder: messages.length > MESSAGES_PAGE,
-      canReply: canReply(conversation.lastCustomerMessageAt, new Date()),
+      canReply: canStaffReply(conversation.lastCustomerMessageAt, new Date()),
       aiEnabled: connection.aiEnabled,
       restricted: Boolean(restriction),
       draft: draft ?? null,
@@ -146,8 +146,8 @@ export const getTimeline: RequestHandler = async (req, res) => {
 const sendAsStaff = async (res: any, id: string, send: () => Promise<void>) => {
   const conversation = await MessengerConversation.findById(id).lean();
   if (!conversation) return fail(res, 404, "Conversation not found");
-  if (!canReply(conversation.lastCustomerMessageAt, new Date())) {
-    return fail(res, 409, "24 hours have passed since the customer's last message. You can reply when they write again.");
+  if (!canStaffReply(conversation.lastCustomerMessageAt, new Date())) {
+    return fail(res, 409, "7 days have passed since the customer's last message. You can reply when they write again.");
   }
   // Before sending, so an AI answer in the making is dropped.
   await MessengerConversation.updateOne({ _id: id }, { $set: { aiPausedUntil: pauseEnd() } });
@@ -196,6 +196,22 @@ export const replyToConversation: RequestHandler = async (req, res) => {
   } catch (error) {
     pingInbox();
     return failed(res, "reply", error);
+  }
+};
+
+/** Unlike a reply, it neither settles what the customer waits for nor pauses the AI. */
+export const sendOrderUpdate: RequestHandler = async (req, res) => {
+  try {
+    const conversation = await MessengerConversation.findById(req.params.id).select("lastCustomerMessageAt").lean();
+    if (!conversation) return fail(res, 404, "Conversation not found");
+    if (!canStaffReply(conversation.lastCustomerMessageAt, new Date())) {
+      return fail(res, 409, "7 days have passed since the customer's last message. You can reply when they write again.");
+    }
+    const sent = await sendLateUpdate(req.params.id, req.body.user?.name ?? "");
+    return sent ? res.json({ success: true }) : fail(res, 409, "This update was sent already.");
+  } catch (error) {
+    pingInbox();
+    return failed(res, "order update", error);
   }
 };
 

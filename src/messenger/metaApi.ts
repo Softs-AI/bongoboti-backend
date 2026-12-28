@@ -168,10 +168,14 @@ export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl
   },
 });
 
-const send = async (c: PageAccess, psid: string, message: object): Promise<string> => {
+/** `byPerson`: a member of staff sends it later than 24 hours. Meta allows this tag for nothing else. */
+const messageKind = (byPerson: boolean) =>
+  byPerson ? { messaging_type: "MESSAGE_TAG", tag: "HUMAN_AGENT" } : { messaging_type: "RESPONSE" };
+
+const send = async (c: PageAccess, psid: string, message: object, byPerson = false): Promise<string> => {
   const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, {
     recipient: { id: psid },
-    messaging_type: "RESPONSE",
+    ...messageKind(byPerson),
     message: { ...message, metadata: OWN_METADATA },
   });
   return String(data?.message_id ?? "");
@@ -182,17 +186,18 @@ export const sendFile = async (
   c: PageAccess,
   psid: string,
   file: { type: "image" | "audio"; mimeType: string; name: string; data: Buffer },
+  byPerson = false,
 ): Promise<string> => {
   const form = new FormData();
   form.append("recipient", JSON.stringify({ id: psid }));
-  form.append("messaging_type", "RESPONSE");
+  for (const [key, value] of Object.entries(messageKind(byPerson))) form.append(key, value);
   form.append("message", JSON.stringify({ attachment: { type: file.type, payload: {} }, metadata: OWN_METADATA }));
   form.append("filedata", new Blob([new Uint8Array(file.data)], { type: file.mimeType }), file.name);
   const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, form);
   return String(data?.message_id ?? "");
 };
 
-/** A message with fixed wording that Meta approved: the only kind it takes after 24 hours. {{1}} becomes `value`. */
+/** A message with fixed wording that Meta approved: the only automatic kind it takes after 24 hours. {{1}} becomes `value`. */
 export const sendTemplate = async (c: PageAccess, psid: string, template: { name: string; language: string }, value: string): Promise<string> => {
   const data = await call("post", `${encodeURIComponent(c.pageId)}/messages`, c.pageToken, {
     recipient: { id: psid },
@@ -219,7 +224,7 @@ export const createTemplate = async (c: PageAccess, template: { name: string; la
   return String(data?.status ?? "");
 };
 
-export const sendText = (c: PageAccess, psid: string, text: string) => send(c, psid, { text });
+export const sendText = (c: PageAccess, psid: string, text: string, byPerson = false) => send(c, psid, { text }, byPerson);
 
 const STOREFRONT = process.env.STOREFRONT_URL || "https://bongoboti.com";
 const IMAGE_BASE = process.env.PRODUCT_IMAGE_BASE_URL || "";

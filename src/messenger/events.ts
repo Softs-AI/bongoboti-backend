@@ -42,6 +42,12 @@ export const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const canReply = (lastCustomerMessageAt: Date | undefined | null, now: Date): boolean =>
   Boolean(lastCustomerMessageAt) && now.getTime() - new Date(lastCustomerMessageAt!).getTime() < REPLY_WINDOW_MS;
 
+const STAFF_WINDOW_MS = 7 * REPLY_WINDOW_MS;
+
+/** A person may answer for seven days, with Meta's Human Agent tag. Never for what the AI or a timer sends: Meta restricts Pages for that. */
+export const canStaffReply = (lastCustomerMessageAt: Date | undefined | null, now: Date): boolean =>
+  Boolean(lastCustomerMessageAt) && now.getTime() - new Date(lastCustomerMessageAt!).getTime() < STAFF_WINDOW_MS;
+
 const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 

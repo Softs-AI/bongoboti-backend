@@ -3,8 +3,10 @@ import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import MessengerReview from "../AdminModels/MessengerReviewModel";
 import { getGeminiClient } from "../assistant/geminiClient";
 import { agentConduct, ChatLine, conductOf, readReview, reviewRequest } from "./conduct";
+import { Memory, readMemory } from "./memory";
 import { FAST_MODELS } from "./models";
 import { pingInbox } from "./queue";
+import { readJson } from "./readJson";
 
 const EVERY_MS = 15 * 1000;
 /** A chat is read once it has been quiet this long: people send one thought as several messages. */
@@ -37,11 +39,11 @@ const due = () => {
   })
     .sort({ lastMessageAt: -1 })
     .limit(PER_ROUND)
-    .select("reviewedUpTo lastMessageAt")
+    .select("reviewedUpTo lastMessageAt memory")
     .lean();
 };
 
-const reviewNext = async (conversation: { _id: unknown; reviewedUpTo?: Date; lastMessageAt: Date }) => {
+const reviewNext = async (conversation: { _id: unknown; reviewedUpTo?: Date; lastMessageAt: Date; memory?: Memory }) => {
   const conversationId = conversation._id as string;
   const after = conversation.reviewedUpTo ?? new Date(Date.now() - OLDEST_MS);
   // Not part of the chat's own changes, so `updatedAt` stays.
@@ -60,11 +62,12 @@ const reviewNext = async (conversation: { _id: unknown; reviewedUpTo?: Date; las
   if (!client) throw new Error("No Gemini key is saved");
   const answer = await client.chat.completions.create({
     model: FAST_MODELS[0],
-    messages: reviewRequest(lines, earlier.reverse().map(toLine).filter((line) => line.text)),
+    messages: reviewRequest(lines, earlier.reverse().map(toLine).filter((line) => line.text), conversation.memory),
     temperature: 0,
     response_format: { type: "json_object" },
   });
-  const review = readReview(String(answer?.choices?.[0]?.message?.content ?? ""), lines);
+  const written = String(answer?.choices?.[0]?.message?.content ?? "");
+  const review = readReview(written, lines);
   if (!review) throw new Error("The model gave no review");
 
   try {
@@ -75,7 +78,8 @@ const reviewNext = async (conversation: { _id: unknown; reviewedUpTo?: Date; las
   }
   const all = await MessengerReview.find({ conversationId }).sort({ from: 1 }).select("counts flags").lean();
   const conduct = conductOf(all as any);
-  await done(upTo, conduct ? { $set: { conduct } } : {});
+  const memory = readMemory(readJson(written).memory, lines, conversation.memory);
+  await done(upTo, conduct || memory ? { $set: { ...(conduct ? { conduct } : {}), ...(memory ? { memory } : {}) } } : {});
   pingInbox();
 };
 

@@ -10,6 +10,8 @@ import { activityItems, noteActivity } from "./activity";
 import { isInsideDhaka } from "./place";
 import type { ToolOutcome } from "../Utils/catalogueTools";
 import type { OrderCard } from "./metaApi";
+import type { Words } from "./orderStages";
+import { draftReceipt, moneyForAi, RECEIPT_FIELDS, receiptOfDraft } from "./receipt";
 
 const MAX_QUANTITY = 20;
 const RECENT_ORDER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -145,7 +147,8 @@ const MAX_ORDERS = 3;
 /** A placed order in words. Exported for tests. */
 export const describeOrder = (order: any): string => {
   const items = (order.products ?? []).map((p: any) => `${p.quantity} x ${p.name}`).join(", ");
-  return `Order number ${order.orderId}, status ${order.orderStatus}: ${items}. Total ${order.totalAmount} BDT, to ${order.deliveryAddress}.`;
+  const money = moneyForAi(order);
+  return `Order number ${order.orderId}, status ${order.orderStatus}: ${items}. Total ${order.totalAmount} BDT, to ${order.deliveryAddress}.${money ? ` In detail: ${money}` : ""}`;
 };
 
 export interface OrderState {
@@ -166,7 +169,7 @@ export const orderStateFor = async (conversationId: string): Promise<OrderState>
     ? await Order.find({ _id: { $in: conversation.orders } })
         .sort({ createdAt: -1 })
         .limit(MAX_ORDERS)
-        .select("orderId orderStatus products totalAmount deliveryAddress")
+        .select(`${RECEIPT_FIELDS} orderStatus`)
         .lean()
     : [];
   const parts = placed.length ? [`Placed from this chat, newest first: ${placed.map(describeOrder).join(" ")}`] : [];
@@ -246,7 +249,7 @@ const orderCard = (draft: Draft, products: Map<string, DraftProduct>, total: num
 export const saveDraft = async (
   conversationId: string,
   input: any,
-): Promise<ToolOutcome & { created?: boolean; draft?: Draft; order?: OrderCard }> => {
+): Promise<ToolOutcome & { created?: boolean; draft?: Draft; order?: OrderCard; receipt?: Words }> => {
   const products = await productsFor(input?.items);
   const checked = checkDraft(input, products);
   if (!checked.ok) return { content: checked.problem, isError: true };
@@ -286,12 +289,12 @@ export const saveDraft = async (
     content: `Saved, not confirmed. ${sums} ${
       fields.deliveryAddress
         ? total
-          ? "An order card with the products, delivery charge and total is sent before your text, so do not repeat those. Repeat only the name, mobile number and address, ask them to tell you if anything is wrong, and say they will get a call to confirm."
+          ? "An order card is sent before your text, and a receipt right above it: products, prices, discount, delivery charge, total, name, mobile number and address. Repeat none of that. In one or two short sentences, ask them to look whether everything is right, the name, number and address too, and say they will get a call to confirm."
           : "The address does not show whether it is in Dhaka city: ask the customer for the area and district, then save again."
         : "The delivery address is still missing: ask for it, then save again."
     }`,
     created: !existing,
     draft: checked.draft,
-    ...(total && typeof place === "boolean" ? { order: orderCard(checked.draft, products, total.totalAmount, chargeFor(place)) } : {}),
+    ...(total && typeof place === "boolean" ? { order: orderCard(checked.draft, products, total.totalAmount, chargeFor(place)), receipt: draftReceipt(receiptOfDraft(checked.draft, lines, total.totalAmount)) } : {}),
   };
 };

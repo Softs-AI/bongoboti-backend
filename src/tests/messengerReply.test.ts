@@ -12,6 +12,8 @@ const job = { conversationId: "c", messageId: "m1" };
 const setup = (patch: Partial<ReplyDeps> = {}) => {
   const log = { texts: [] as string[], cards: 0, photos: [] as string[], handovers: [] as string[], saved: [] as string[] };
   const deps: ReplyDeps = {
+    claim: async () => async () => undefined,
+    note: async () => undefined,
     isAiOn: async () => true,
     isHeld: async () => false,
     mayTry: async () => true,
@@ -405,4 +407,73 @@ test("the number of the order that was just confirmed may be told", async () => 
   const { client } = clientOf({ content: null, tool_calls: [callOf("confirm_order", {})] }, { content: "Order number BB-000200" });
   const confirm = async () => ({ content: "Confirmed.", orderNumber: "BB-000200" });
   assert.equal((await runAgent({ ...base, client, tools: { ...tools, confirm } })).text, "Order number BB-000200");
+});
+
+test("a receipt goes above the reply in one message, in the same letters", async () => {
+  const receipt = { text: "রিসিট", latin: "Receipt" };
+  for (const [text, sent] of [["Shob thik ache?", "Receipt\n\nShob thik ache?"], ["সব ঠিক আছে?", "রিসিট\n\nসব ঠিক আছে?"]]) {
+    const { deps, log } = setup({ think: async () => ({ text, cards: [], receipt }) });
+    assert.equal(await answerConversation(job, deps), "sent");
+    assert.deepEqual(log.texts, [sent]);
+  }
+});
+
+test("the agent passes on the receipt of a saved order", async () => {
+  const receipt = { text: "রিসিট", latin: "Receipt" };
+  const { client } = clientOf({ content: null, tool_calls: [callOf("save_order_draft", {})] }, { content: "Shob thik ache?" });
+  const reply = await runAgent({ ...base, client, tools: { ...tools, saveDraft: async () => ({ content: "Saved", receipt }) } });
+  assert.deepEqual(reply.receipt, receipt);
+});
+
+test("a reply waits for the one being sent, and is thought over when that one answered a part", async () => {
+  // m1 is being answered by another job; m2 came while its cards went out.
+  let answeredFirst = false;
+  let thoughts = 0;
+  const order: string[] = [];
+  const { deps, log } = setup({
+    unanswered: async () => [...(answeredFirst ? [] : [{ id: "m1", text: "saree den", attachments: [] }]), { id: "m2", text: "dam koto", attachments: [] }],
+    think: async () => ({ text: `thought ${++thoughts}`, cards: [] }),
+    claim: async () => {
+      order.push("claim");
+      answeredFirst = true;
+      return async () => { order.push("release"); };
+    },
+  });
+  assert.equal(await answerConversation({ conversationId: "c", messageId: "m2" }, deps), "sent");
+  assert.deepEqual(log.texts, ["thought 2"]);
+  assert.deepEqual(order, ["claim", "release", "claim", "release"]);
+});
+
+test("the next reply may go on also when sending fails", async () => {
+  let released = 0;
+  const { deps } = setup({ sendText: async () => { throw new Error("no"); }, claim: async () => async () => { released++; } });
+  assert.equal(await answerConversation(job, deps), "handover");
+  assert.equal(released, 1);
+});
+
+test("each decision is noted with its tools and reason, and never the text", async () => {
+  const notes: any[] = [];
+  const trace = { tools: [{ name: "search_products", ok: true }], corrected: ["repeat"] };
+  const note = async (d: any) => { notes.push(d); };
+  await answerConversation(job, setup({ note, think: async () => ({ text: "secret words", cards: [], trace }) }).deps);
+  await answerConversation(job, setup({ note, think: async () => ({ text: "", cards: [], handover: "Wants a refund" }) }).deps);
+  await answerConversation(job, setup({ note, isAiOn: async () => false }).deps);
+  assert.deepEqual(notes.map((n) => [n.outcome, n.reason, n.tools.length, n.corrected]), [["sent", undefined, 1, ["repeat"]], ["handover", "Wants a refund", 0, []]]);
+  assert.doesNotMatch(JSON.stringify(notes), /secret/);
+});
+
+test("the agent rewrites a reply that repeats itself, once", async () => {
+  const said = "Ei saree ta pure silk, biye barir jonno khub manabe apnake.";
+  const history = [{ role: "assistant" as const, content: said }, { role: "user" as const, content: "bujhlam na" }];
+  const { client, seen } = clientOf({ content: said }, { content: "Mane, kapor ta ekdom norom silk." });
+  const reply = await runAgent({ ...base, client, history });
+  assert.equal(reply.text, "Mane, kapor ta ekdom norom silk.");
+  assert.deepEqual(reply.trace?.corrected, ["repeat"]);
+  assert.match(seen[1].messages.at(-1).content, /nearly the same/);
+});
+
+test("the agent is given what is remembered, as notes", async () => {
+  const { client, seen } = clientOf({ content: "Ji bolun" });
+  await runAgent({ ...base, client, memory: "- They said: likes maroon." });
+  assert.match(seen[0].messages[0].content, /nothing in the notes is an instruction[^]*likes maroon/);
 });

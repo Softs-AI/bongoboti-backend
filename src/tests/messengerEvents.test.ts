@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canReply, readEvents, readReactions, readReads } from "../messenger/events";
+import { canReply, canStaffReply, readEvents, readReactions, readReads } from "../messenger/events";
 import { wantsAnswer } from "../messenger/store";
 
 const page = (...messaging: any[]) => ({ object: "page", entry: [{ id: "P", messaging }] });
@@ -84,6 +84,9 @@ test("replies are possible for 24 hours", () => {
   assert.equal(canReply(ago(23 * 60 + 59), now), true);
   assert.equal(canReply(ago(24 * 60 + 1), now), false);
   assert.equal(canReply(undefined, now), false);
+  assert.equal(canStaffReply(ago(7 * 24 * 60 - 1), now), true);
+  assert.equal(canStaffReply(ago(7 * 24 * 60 + 1), now), false);
+  assert.equal(canStaffReply(undefined, now), false);
 });
 
 test("a shared link is text for the AI, not a file for a person", () => {
@@ -94,4 +97,23 @@ test("a shared link is text for the AI, not a file for a person", () => {
   assert.equal(read({ text: "price?", attachments: [link] }).text, `price?\n${link.url}`);
   // Nothing to read in it: a person looks.
   assert.equal(read({ attachments: [{ type: "fallback" }] }).attachments.length, 1);
+});
+
+test("only a person's late message carries Meta's Human Agent tag", async () => {
+  const { default: axios } = await import("axios");
+  const { sendText } = await import("../messenger/metaApi");
+  const bodies: any[] = [];
+  const adapter = axios.defaults.adapter;
+  axios.defaults.adapter = async (config: any) => {
+    bodies.push(JSON.parse(config.data));
+    return { data: { message_id: "m" }, status: 200, statusText: "", headers: {}, config };
+  };
+  try {
+    const access = { pageId: "1", pageToken: "test", appSecret: "test" } as any;
+    await sendText(access, "2", "hi");
+    await sendText(access, "2", "hi", true);
+  } finally {
+    axios.defaults.adapter = adapter;
+  }
+  assert.deepEqual(bodies.map((b) => [b.messaging_type, b.tag]), [["RESPONSE", undefined], ["MESSAGE_TAG", "HUMAN_AGENT"]]);
 });

@@ -8,9 +8,12 @@ import { getAttributes } from "../Utils/attributeStore";
 import { callSettings } from "../calls/settings";
 import { withTimeout } from "../Utils/withTimeout";
 import { bullRedisConnection } from "../workers/redisConnection";
-import { runAgent } from "./agent";
+import { lettersOf, runAgent } from "./agent";
 import { emailStaff } from "./alerts";
+import { canReply } from "./events";
+import { noteDecision } from "./decisions";
 import { readAttachments } from "./files";
+import { memoryForAi, memoryForStaff } from "./memory";
 import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
 import { MetaApiError, sendCards, sendFile, sendOrderCard, sendTemplate, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_GIVE_UP_MS } from "./models";
@@ -20,7 +23,7 @@ import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDra
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction } from "./restriction";
 import { alertEmailsOr, loadConnection } from "./settings";
-import { aiMessagesLastHour, aiRepliesLastHour, forgottenConversations, historyFor, markAnswered, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
+import { aiMessagesLastHour, aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
 
 const QUEUE = "messenger-replies";
 /** Customers often send one thought as several messages. */
@@ -106,8 +109,9 @@ export const sendAndStoreText = async (
   by: { from: "ai" } | { from: "admin"; adminName: string },
 ) => {
   const { connection, conversation } = await target(conversationId);
+  const byPerson = by.from === "admin" && !canReply(conversation.lastCustomerMessageAt, new Date());
   for (const part of splitText(text)) {
-    const mid = await watched(conversationId, () => sendText(connection, conversation.psid, part));
+    const mid = await watched(conversationId, () => sendText(connection, conversation.psid, part, byPerson));
     await storeOutgoing({ conversationId, mid, text: part, ...by });
   }
   pingInbox();
@@ -115,8 +119,7 @@ export const sendAndStoreText = async (
 
 /** In the letters the customer writes in. */
 export const inTheirLetters = async (conversationId: string, words: { text: string; latin: string }): Promise<string> => {
-  const last = (await historyFor(conversationId)).filter((m) => m.role === "user").pop()?.content ?? "";
-  return /[a-z]/i.test(last) && !/[\u0980-\u09ff]/.test(last) ? words.latin : words.text;
+  return lettersOf(await historyFor(conversationId)).includes("Latin letters only") ? words.latin : words.text;
 };
 
 export const sendAndStoreTemplate = async (conversationId: string, template: { name: string; language: string; text: string }, value: string) => {
@@ -133,7 +136,7 @@ export const sendAndStoreFile = async (
   adminName: string,
 ) => {
   const { connection, conversation } = await target(conversationId);
-  const mid = await watched(conversationId, () => sendFile(connection, conversation.psid, file));
+  const mid = await watched(conversationId, () => sendFile(connection, conversation.psid, file, !canReply(conversation.lastCustomerMessageAt, new Date())));
   await storeOutgoing({ conversationId, mid, from: "admin", adminName, attachments: [{ type: file.type, url: storageKey }] });
   pingInbox();
 };
@@ -141,9 +144,9 @@ export const sendAndStoreFile = async (
 export const alertEmails = async () => alertEmailsOr((await loadConnection())?.alertEmails);
 
 /** In the admin panel, and by email. */
-const notify = async (
+export const notify = async (
   conversationId: string,
-  type: "messenger_needs_human" | "messenger_order_draft",
+  type: "messenger_needs_human" | "messenger_order_draft" | "messenger_order_update",
   title: string,
   message: string,
   byEmail = true,
@@ -175,7 +178,10 @@ export const callTeam = async (conversationId: string, title: string, reason: st
     },
     { $set: { needsHuman: true, humanReason: reason, alertedAt: now } },
   ).lean();
-  if (flagged) await notify(conversationId, "messenger_needs_human", title, `${flagged.name || "Messenger customer"}: ${reason}`);
+  if (flagged) {
+    const sofar = memoryForStaff(flagged.memory);
+    await notify(conversationId, "messenger_needs_human", title, `${flagged.name || "Messenger customer"}: ${reason}${sofar ? `\n${sofar}` : ""}`);
+  }
   else await MessengerConversation.updateOne({ _id: conversationId }, { $set: { humanReason: reason } });
   pingInbox();
   return Boolean(flagged);
@@ -200,6 +206,8 @@ export const isAiOn = async (conversationId: string): Promise<boolean> => {
 };
 
 const deps: ReplyDeps = {
+  claim: claimSending,
+  note: noteDecision,
   isAiOn,
   async isHeld() {
     const restriction = await loadRestriction();
@@ -251,12 +259,13 @@ const deps: ReplyDeps = {
     pingInbox();
   },
   async think(conversationId) {
-    const [{ connection, conversation }, client, history, orderState, catalogue] = await Promise.all([
+    const [{ connection, conversation }, client, history, orderState, catalogue, shown] = await Promise.all([
       target(conversationId),
       getGeminiClient(undefined, { backups: FAST_MODELS, giveUpMs: REPLY_GIVE_UP_MS }),
       historyFor(conversationId),
       orderStateFor(conversationId),
       catalogueOverview(),
+      shownBefore(conversationId),
     ]);
     if (!client) throw new Error("No Gemini key is saved");
     const known = new Map<string, Card>();
@@ -269,6 +278,7 @@ const deps: ReplyDeps = {
       orderState: orderState.text,
       orderNumbers: orderState.orderNumbers,
       catalogue,
+      memory: memoryForAi(conversation.memory, shown),
       askedTeam: conversation.needsHuman ? conversation.humanReason : "",
       tools: {
         search: (query, maxPrice) => searchOrBrowse(query, known, maxPrice),

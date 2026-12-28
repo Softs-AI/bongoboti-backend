@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema } from "mongoose";
+import type { Memory } from "../messenger/memory";
 
 /** One customer writing to the Page. The inbox list reads only this. */
 export interface MessengerConversationDocument extends Document {
@@ -27,10 +28,16 @@ export interface MessengerConversationDocument extends Document {
   /** The orders made from this customer's drafts. The AI may name only these. */
   orders: mongoose.Types.ObjectId[];
   held?: { text: string; at: Date }[];
+  /** The latest order update, for staff to send: 24 hours have passed, and Meta takes only a person's message. */
+  lateUpdate?: { text: string; at: Date };
   /** Messages up to here were read for behaviour; see src/messenger/reviews.ts. */
   reviewedUpTo?: Date;
   /** How the customer behaves. `rating` is 0 to 100. */
   conduct?: { rating: number; messages: number; kinds: { kind: string; count: number }[] };
+  /** What the AI keeps in mind of older messages; see src/messenger/memory.ts. */
+  memory?: Memory;
+  /** Which reply is being sent right now, so two never cross. */
+  sending?: { by: string; until: Date };
 }
 
 const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
@@ -52,12 +59,21 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     orderedAt: { type: Date },
     /** Messages about the order that Meta did not take yet; see src/messenger/held.ts. */
     held: { type: [{ _id: false, text: String, at: Date }], default: undefined },
+    lateUpdate: { type: new Schema({ text: String, at: Date }, { _id: false }), default: undefined },
     orders: [{ type: Schema.Types.ObjectId, ref: "Order" }],
     reviewedUpTo: { type: Date },
     conduct: {
       type: new Schema({ rating: Number, messages: Number, kinds: [{ _id: false, kind: String, count: Number }] }, { _id: false }),
       default: undefined,
     },
+    memory: {
+      type: new Schema(
+        { summary: String, facts: [{ _id: false, text: String, messageId: String, at: Date }], open: [String], stage: String, mood: String, at: Date },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+    sending: { type: new Schema({ by: String, until: Date }, { _id: false }), default: undefined },
   },
   { timestamps: true },
 );

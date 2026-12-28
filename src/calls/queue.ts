@@ -2,13 +2,15 @@ import { Worker } from "bullmq";
 import AdminNotification from "../AdminModels/AdminNotificationModel";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
+import Order from "../Models/OrderModel";
 import "../Models/ProductsModel";
 import { noteActivity, noteCall, noteCallStatus } from "../messenger/activity";
 import { emailStaff } from "../messenger/alerts";
 import { DRAFT_PREFIX, settleTotal } from "../messenger/orderDraft";
 import { sendOrHold } from "../messenger/held";
-import { talkTime } from "../messenger/orderStages";
+import { talkTime, Words } from "../messenger/orderStages";
 import { alertEmails, callTeam, conversationLink, isAiOn, pingInbox } from "../messenger/queue";
+import { CHECK_DETAILS, draftReceipt, RECEIPT_FIELDS, receiptOfDraft, stageReceipt } from "../messenger/receipt";
 import { loadRestriction } from "../messenger/restriction";
 import { loadConnection } from "../messenger/settings";
 import { createAdminNotification } from "../Utils/AdminNotifications";
@@ -89,9 +91,10 @@ const askInChat = async (draft: any, status: string): Promise<string> => {
   const why = isMissed(status)
     ? { text: "আপনার অর্ডারটি কনফার্ম করতে কল দিয়েছিলাম, কিন্তু আপনাকে পাইনি।", latin: "Apnar order ta confirm korte call diyechilam, kintu apnake pai nai." }
     : { text: "আপনার অর্ডারটি শুধু কনফার্ম করা বাকি।", latin: "Apnar order ta shudhu confirm kora baki." };
+  const receipt = draftReceipt(receiptOfDraft(draft, draft.products.filter((p: any) => p.productDetails).map((p: any) => ({ product: p.productDetails, quantity: p.quantity })), total));
   const sent = await writeTo(draft, {
-    text: `${why.text} ডেলিভারি চার্জসহ মোট ${total.toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব। আর কলে কথা বলতে চাইলে কখন ফ্রি থাকবেন লিখে দিন, তখন কল দেব।`,
-    latin: `${why.latin} Delivery charge shoho mot ${total} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo. Ar call e kotha bolte chaile kokhon free thakben likhe din, tokhon call debo.`,
+    text: `${receipt.text}\n\n${why.text} ডেলিভারি চার্জসহ মোট ${total.toLocaleString("bn-BD")} টাকা। সব ঠিক থাকলে এখানে "কনফার্ম" লিখে দিন, আমরা অর্ডারটা এগিয়ে নেব। আর কলে কথা বলতে চাইলে কখন ফ্রি থাকবেন লিখে দিন, তখন কল দেব।`,
+    latin: `${receipt.latin}\n\n${why.latin} Delivery charge shoho mot ${total} taka. Shob thik thakle ekhane "confirm" likhe din, amra order ta egiye nebo. Ar call e kotha bolte chaile kokhon free thakben likhe din, tokhon call debo.`,
   });
   if (!sent) return " Messenger took no message either: call them yourself.";
   await IncompleteOrders.updateOne({ _id: draft._id }, { $set: { chatAskedFor: order } }, { timestamps: false });
@@ -280,10 +283,21 @@ const finishOrder = async (draft: any, how: "by phone" | "in Messenger"): Promis
   return orderId;
 };
 
+/** The receipt of an order just made. Undefined when it cannot be read: the order stands without it. */
+const receiptOf = async (orderId: string): Promise<Words | undefined> => {
+  try {
+    const order = await Order.findOne({ orderId }).select(RECEIPT_FIELDS).lean();
+    return order ? stageReceipt("confirmed", order) : undefined;
+  } catch (error: any) {
+    console.error(`calls: receipt not made (${error?.name ?? "Error"})`);
+    return undefined;
+  }
+};
+
 /** The customer said yes in the chat. Counts only after a call that brought no answer, or the call would mean nothing. */
-export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean; orderNumber?: string }> => {
+export const confirmInChat = async (sessionId: string): Promise<{ content: string; isError?: boolean; orderNumber?: string; receipt?: Words }> => {
   const found: any = await IncompleteOrders.findOne({ sessionId }).lean();
-  if (!found) return { content: "Nothing is saved for this customer.", isError: true };
+  if (!found) return { content: "Nothing waits to be confirmed. If the line about their order has an order number, it is placed already: only thank them in a few words, and promise nothing. Otherwise nothing is saved for this customer.", isError: true };
   if (!mayConfirmInChat(found.confirmationCall?.status)) {
     return { content: "Not needed: the customer confirms in the call. Say that they will get one.", isError: true };
   }
@@ -295,13 +309,15 @@ export const confirmInChat = async (sessionId: string): Promise<{ content: strin
     { $set: { "confirmationCall.status": "CONFIRMED_CHAT", "confirmationCall.reason": "" } },
     { timestamps: false, new: true },
   )
-    .populate("products.productDetails", "name discountPrice isAvailable")
+    .populate("products.productDetails", "name price discountPrice isAvailable")
     .lean();
   if (!draft) return { content: "This order cannot be confirmed here any more. Call tell_team.", isError: true };
   const orderId = await finishOrder(draft, "in Messenger");
+  const receipt = orderId ? await receiptOf(orderId) : undefined;
   return {
     ...(orderId ? { orderNumber: orderId } : {}),
-    content: `Confirmed. Thank the customer${orderId ? ` and give them the order number ${orderId}` : " and say that our team is processing the order"}. Do not promise a delivery date.`,
+    ...(receipt ? { receipt } : {}),
+    content: `Confirmed. Thank the customer${orderId ? ` and give them the order number ${orderId}` : " and say that our team is processing the order"}. Do not promise a delivery date.${receipt ? " The receipt of the order is sent right above your text, so repeat nothing else from it, and ask them to write here if the name, number or address in it is wrong." : ""}`,
   };
 };
 
@@ -319,7 +335,7 @@ export const recordCall = async (data: any): Promise<void> => {
     },
     { timestamps: false, new: true },
   )
-    .populate("products.productDetails", "name discountPrice isAvailable")
+    .populate("products.productDetails", "name price discountPrice isAvailable")
     .lean();
   await noteCallStatus(ref, status, reason);
   if (!draft) return recordOrderCall(ref, status, reason);
@@ -331,9 +347,10 @@ export const recordCall = async (data: any): Promise<void> => {
   if (status === "CONFIRMED") {
     const orderId = await finishOrder(draft, "by phone");
     if (orderId) {
+      const receipt = await receiptOf(orderId);
       await writeTo(draft, {
-        text: `ধন্যবাদ! আপনার অর্ডারটি কনফার্ম হয়েছে। অর্ডার নম্বর ${orderId}।${talked.text}`,
-        latin: `Dhonnobad! Apnar order ta confirm hoyeche. Order number ${orderId}.${talked.latin}`,
+        text: `${receipt ? `${receipt.text}\n\n` : ""}ধন্যবাদ! আপনার অর্ডার ${orderId} কনফার্ম হয়েছে। এখন প্যাকেট করার প্রস্তুতি চলছে।${talked.text}${receipt ? `\n\n${CHECK_DETAILS.text}` : ""}`,
+        latin: `${receipt ? `${receipt.latin}\n\n` : ""}Dhonnobad! Apnar order ${orderId} confirm hoyeche. Ekhon packet korar prostuti cholche.${talked.latin}${receipt ? `\n\n${CHECK_DETAILS.latin}` : ""}`,
       });
     }
     return;

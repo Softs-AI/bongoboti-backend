@@ -1,6 +1,7 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage, { MessengerMessageDocument } from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
+import type { ShownBefore } from "./memory";
 import { Attachment, IncomingEvent, ReactionEvent, ReadEvent, REPLY_WINDOW_MS } from "./events";
 
 const HISTORY = 40;
@@ -214,6 +215,55 @@ export const withQuotes = async <T extends { mid?: string; replyToMid?: string }
 const cardNote = (products: { id: string; slug: string; name: string; price?: number; discountPrice?: number }[]) =>
   products.map((p) => `${p.name} (id ${p.id}, slug ${p.slug}, ${p.discountPrice || p.price} BDT)`).join("; ");
 
+const SHOWN_BEFORE = 10;
+
+/** Products from before the messages that historyFor gives, the latest first, so "the one you showed me" can be found. */
+export const shownBefore = async (conversationId: string): Promise<ShownBefore[]> => {
+  const [oldest] = await MessengerMessage.find({ conversationId }).sort({ sentAt: -1, _id: -1 }).skip(HISTORY - 1).limit(1).select("sentAt").lean();
+  if (!oldest) return [];
+  const messages = await MessengerMessage.find({ conversationId, sentAt: { $lt: oldest.sentAt }, "products.0": { $exists: true } })
+    .sort({ sentAt: -1 })
+    .limit(SHOWN_BEFORE * 3)
+    .select("products sentAt")
+    .lean();
+  const found = new Map<string, ShownBefore>();
+  for (const { products, sentAt } of messages) {
+    for (const { id, slug, name } of products) if (!found.has(id)) found.set(id, { id, slug, name, at: sentAt });
+  }
+  return [...found.values()].slice(0, SHOWN_BEFORE);
+};
+
+/** A reply is sent within this, cards and photos too. After a crash the next one may go on then. */
+const SENDING_MS = 60 * 1000;
+const LOOK_AGAIN_MS = 400;
+
+/** Waits until no other reply to this customer is being sent. Returns how to let the next one go. */
+export const claimSending = async (conversationId: string, by: string): Promise<() => Promise<void>> => {
+  for (;;) {
+    const now = Date.now();
+    const { modifiedCount } = await MessengerConversation.updateOne(
+      { _id: conversationId, $or: [{ sending: null }, { "sending.until": { $lte: new Date(now) } }] },
+      { $set: { sending: { by, until: new Date(now + SENDING_MS) } } },
+      { timestamps: false },
+    );
+    if (modifiedCount) break;
+    // Deleted meanwhile: nobody to wait for, and sending will say so.
+    if (!(await MessengerConversation.exists({ _id: conversationId }))) break;
+    await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+  }
+  return async () => {
+    await MessengerConversation.updateOne({ _id: conversationId, "sending.by": by }, { $unset: { sending: 1 } }, { timestamps: false }).catch(() => undefined);
+  };
+};
+
+const LONG_PAUSE_MS = 3 * 60 * 60 * 1000;
+
+/** When a message came after a long pause, so that "yesterday" means something. Exported for tests. */
+export const timeNote = (at: Date, before?: Date): string =>
+  before && Number(at) - Number(before) < LONG_PAUSE_MS
+    ? ""
+    : `[written ${new Date(at).toLocaleString("sv-SE", { timeZone: "Asia/Dhaka", dateStyle: "short", timeStyle: "short" })}]`;
+
 /** The last messages as the model reads them. Shown products keep their ids, so "this one" can be followed. */
 export const historyFor = async (conversationId: string) => {
   const messages = await MessengerMessage.find({ conversationId }).sort({ sentAt: -1, _id: -1 }).limit(HISTORY).lean();
@@ -230,11 +280,12 @@ export const historyFor = async (conversationId: string) => {
   };
   return messages
     .reverse()
-    .map((m) => ({
+    .map((m, i, all) => ({
       role: m.from === "customer" ? ("user" as const) : ("assistant" as const),
       content: [
+        m.from === "customer" ? timeNote(m.sentAt, all[i - 1]?.sentAt) : "",
         replyNote(m.replyToMid),
-        isReaction(m.mid) ? `[reacted to it with ${m.text}]` : m.text.slice(0, 1000),
+        isReaction(m.mid) ? `[reacted to it with ${m.text}]` : m.text.slice(0, m.from === "customer" ? 1000 : 2000),
         ...(m.heard ? [m.heard] : m.attachments.map((a) => `[${a.type}]`)),
         ...(m.products.length ? [`[cards shown: ${cardNote(m.products)}]`] : []),
         ...(m.reaction ? [`[the customer reacted to this with ${m.reaction}]`] : []),

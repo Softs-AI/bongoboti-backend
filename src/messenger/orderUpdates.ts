@@ -1,11 +1,12 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import Order from "../Models/OrderModel";
 import { AI_ORDER_SOURCE } from "../calls/makeOrder";
-import { canReply } from "./events";
+import { canReply, canStaffReply } from "./events";
 import { sendHeld } from "./held";
 import { createTemplate, MetaApiError } from "./metaApi";
 import { isNews, Stage, STAGES, stageOf, templateFor, wordsFor } from "./orderStages";
-import { inTheirLetters, sendAndStoreTemplate, sendAndStoreText } from "./queue";
+import { inTheirLetters, notify, pingInbox, sendAndStoreTemplate, sendAndStoreText } from "./queue";
+import { RECEIPT_FIELDS, stageMessage } from "./receipt";
 import { claimTry, isRestriction } from "./restriction";
 import { loadConnection, saveConnection } from "./settings";
 
@@ -19,7 +20,7 @@ const EVERY_MS = 60 * 1000;
 const SETTLE_MS = 60 * 1000;
 const LOOK_BACK_MS = 60 * 24 * 60 * 60 * 1000;
 
-const FIELDS = "orderId orderStatus trackingHistory bookedCourier courierTracking courierTrackingUrl createdFrom createdAt updatedAt messengerUpdates";
+const FIELDS = `${RECEIPT_FIELDS} orderStatus trackingHistory bookedCourier courierTracking courierTrackingUrl createdFrom createdAt updatedAt messengerUpdates`;
 
 const setTold = (order: any, change: object, filter: object = {}) =>
   Order.updateOne({ _id: order._id, ...filter }, change, { timestamps: false });
@@ -50,12 +51,19 @@ const tellOne = async (conversation: any, order: any, since: Date, templates: st
   if (!modifiedCount) return;
 
   const id = String(conversation._id);
+  const write = () => inTheirLetters(id, stageMessage(stage, order, told, wordsFor(stage, order)));
   try {
     if (canReply(conversation.lastCustomerMessageAt, new Date())) {
-      await sendAndStoreText(id, await inTheirLetters(id, wordsFor(stage, order)), { from: "ai" });
+      await sendAndStoreText(id, await write(), { from: "ai" });
+      // An older one would only confuse now.
+      await MessengerConversation.updateOne({ _id: id }, { $unset: { lateUpdate: 1 } }, { timestamps: false });
     } else if (templates.includes(templateFor(stage).name)) {
       const template = templateFor(stage);
       await sendAndStoreTemplate(id, template, order.orderId);
+    } else if (canStaffReply(conversation.lastCustomerMessageAt, new Date())) {
+      await MessengerConversation.updateOne({ _id: id }, { $set: { lateUpdate: { text: await write(), at: new Date() } } }, { timestamps: false });
+      await notify(id, "messenger_order_update", "Order update ready to send", `${conversation.name || "Messenger customer"}: order ${order.orderId} has moved on. Open the chat and send the update.`, false);
+      pingInbox();
     }
   } catch (error: any) {
     console.error(`messenger: order update not sent (${error?.name ?? "Error"} ${error?.code ?? ""})`);
@@ -79,7 +87,7 @@ export const tellAll = async () => {
       "orders.0": { $exists: true },
       orderedAt: { $gt: new Date(Date.now() - LOOK_BACK_MS) },
     })
-      .select("orders lastCustomerMessageAt")
+      .select("name orders lastCustomerMessageAt")
       .lean();
     const orders: any[] = await Order.find({ _id: { $in: conversations.flatMap((c) => c.orders) } }).select(FIELDS).lean();
     const byId = new Map(orders.map((order) => [String(order._id), order]));
@@ -98,6 +106,24 @@ export const tellAll = async () => {
 
 export const startOrderUpdates = () => {
   setInterval(() => void tellAll(), EVERY_MS).unref();
+};
+
+/** A member of staff sends the update that waits. False when there is none, or somebody else was faster. */
+export const sendLateUpdate = async (conversationId: string, adminName: string): Promise<boolean> => {
+  const taken: any = await MessengerConversation.findOneAndUpdate(
+    { _id: conversationId, lateUpdate: { $ne: null } },
+    { $unset: { lateUpdate: 1 } },
+    { timestamps: false },
+  ).lean();
+  if (!taken) return false;
+  try {
+    await sendAndStoreText(conversationId, taken.lateUpdate.text, { from: "admin", adminName });
+  } catch (error) {
+    // Unless a newer one came meanwhile.
+    await MessengerConversation.updateOne({ _id: conversationId, lateUpdate: null }, { $set: { lateUpdate: taken.lateUpdate } }, { timestamps: false });
+    throw error;
+  }
+  return true;
 };
 
 /** Has Meta approve the wording for messages after 24 hours. Those made before are kept. */

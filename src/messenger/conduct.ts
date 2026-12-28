@@ -2,6 +2,7 @@
  * How people behave in Messenger: customers, staff and the AI. A model only
  * points at bad messages; the ratings are counted here. Without a database.
  */
+import { Memory, MEMORY_RULES, rememberedFor } from "./memory";
 import { agentOf } from "./performance";
 import { readJson } from "./readJson";
 
@@ -56,16 +57,17 @@ const MAX_TEXT = 600;
 const writersOf = (lines: ChatLine[]) =>
   new Map([...new Set(lines.map(writerOf))].filter((who) => who !== "customer").map((who, i) => [who, `W${i + 1}`]));
 
-export const reviewRequest = (lines: ChatLine[], earlier: ChatLine[]) => {
+export const reviewRequest = (lines: ChatLine[], earlier: ChatLine[], memory?: Memory | null) => {
   const names = writersOf(lines);
   const nameOf = (line: ChatLine) => (line.from === "customer" ? "customer" : (names.get(writerOf(line)) ?? "shop"));
   const textOf = (line: ChatLine) => line.text.slice(0, MAX_TEXT);
   return [
-    { role: "system", content: RULES },
+    { role: "system", content: `${RULES}\n\n${MEMORY_RULES}` },
     {
       role: "user",
       content: JSON.stringify({
         writers: [...names.values()],
+        remembered: rememberedFor(memory),
         earlier: earlier.map((line) => ({ who: nameOf(line), text: textOf(line) })),
         lines: lines.map((line, i) => ({ n: i + 1, who: nameOf(line), text: textOf(line) })),
       }),

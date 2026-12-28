@@ -14,6 +14,7 @@ import {
   reportRolesOnly,
   saveMessengerSettings,
   sendFileToConversation,
+  sendOrderUpdate,
   testAlertEmail,
   testMessengerSettings,
   updateConversation,
@@ -49,6 +50,7 @@ router.post(
   express.raw({ type: ["image/jpeg", "image/png", "audio/wav"], limit: "8mb" }),
   sendFileToConversation,
 );
+router.post("/conversations/:id/order-update", one, sendOrderUpdate);
 router.post("/conversations/:id/read", one, markConversationRead);
 router.patch("/conversations/:id", one, updateConversation);
 

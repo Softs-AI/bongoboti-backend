@@ -16,7 +16,25 @@ export interface ReplyJob {
   messageId: string;
 }
 
+export type Outcome = "sent" | "skipped" | "handover" | "held";
+
+/** What was done with a message, for the record. */
+export interface Decision {
+  conversationId: string;
+  messageId: string;
+  outcome: Outcome;
+  reason?: string;
+  tools: { name: string; ok: boolean }[];
+  corrected: string[];
+  cards: number;
+  durationMs: number;
+}
+
 export interface ReplyDeps {
+  /** Waits for a reply that is just being sent to them. Returns how to let the next one go. */
+  claim(conversationId: string, messageId: string): Promise<() => Promise<void>>;
+  /** Must not throw. */
+  note(decision: Decision): Promise<void>;
   /** For the Page and for this conversation. */
   isAiOn(conversationId: string): Promise<boolean>;
   /** While Meta lets the Page send nothing and it is not yet time to try again. */
@@ -40,7 +58,31 @@ export interface ReplyDeps {
 }
 
 /** Answers the customer once, or tells them that a person will. "held": still unanswered, for when Meta lets the Page write again. */
-export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promise<"sent" | "skipped" | "handover" | "held"> => {
+export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promise<Outcome> => {
+  const startedAt = Date.now();
+  const seen: Seen = {};
+  const outcome = await answer(job, deps, seen);
+  // Nothing was decided about a message that somebody else dealt with.
+  if (outcome !== "skipped" || seen.reply) {
+    await deps.note({
+      ...job,
+      outcome,
+      ...(outcome === "handover" && seen.reason ? { reason: seen.reason.slice(0, 300) } : {}),
+      tools: seen.reply?.trace?.tools ?? [],
+      corrected: seen.reply?.trace?.corrected ?? [],
+      cards: seen.reply?.cards.length ?? 0,
+      durationMs: Date.now() - startedAt,
+    });
+  }
+  return outcome;
+};
+
+interface Seen {
+  reply?: AgentReply;
+  reason?: string;
+}
+
+const answer = async (job: ReplyJob, deps: ReplyDeps, seen: Seen): Promise<Outcome> => {
   const { conversationId, messageId } = job;
 
   /** What still waits, or null when this job is not the one to answer. */
@@ -52,6 +94,7 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
 
   let written = "";
   const handOver = async (reason: string, sayItOnce = false) => {
+    seen.reason = reason;
     // The admin first: the customer's message may fail to go out.
     const isNews = await deps.handover(conversationId, reason);
     await deps.markAnswered(conversationId, messageId);
@@ -59,6 +102,28 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
     const latin = /[a-z]/i.test(written) && !/[\u0980-\u09ff]/.test(written);
     await deps.sendText(conversationId, latin ? HANDOVER_TEXT_LATIN : HANDOVER_TEXT).catch(() => undefined);
     return "handover" as const;
+  };
+
+  const send = async (reply: AgentReply): Promise<Outcome> => {
+    if (reply.handover) return handOver(reply.handover);
+    if (!reply.text.trim() && !reply.cards.length && !reply.photos?.length) return handOver("The AI had no answer");
+
+    if (!(await deps.mayTry())) return "held";
+    try {
+      // The text last: it asks for the order, and stays in sight above the keyboard.
+      if (reply.cards.length) await deps.sendCards(conversationId, reply.cards);
+      if (reply.photos?.length) await deps.sendPhotos(conversationId, reply.photos);
+      if (reply.order) await deps.sendOrder(conversationId, reply.order, /[\u0980-\u09ff]/.test(reply.text));
+      const receipt = reply.receipt?.[/[\u0980-\u09ff]/.test(reply.text) ? "text" : "latin"];
+      // In one message, so the question stays under the receipt it is about.
+      const text = [receipt, reply.text.trim()].filter(Boolean).join("\n\n");
+      if (text) await deps.sendText(conversationId, text);
+    } catch (error: any) {
+      if (isRestriction(error)) return "held";
+      return handOver(`Meta did not accept the AI's reply: ${String(error?.message ?? "").slice(0, 200)}`);
+    }
+    await deps.markAnswered(conversationId, messageId);
+    return "sent";
   };
 
   const messages = await waiting();
@@ -78,27 +143,26 @@ export const answerConversation = async (job: ReplyJob, deps: ReplyDeps): Promis
   const unread = hasFile ? await deps.readFiles(messages) : undefined;
   if (unread) return (await waiting()) ? handOver(`The customer sent a file the AI could not read (${unread})`) : "skipped";
   // Once more: the AI is often only overloaded for a moment.
-  const reply = await deps.think(conversationId).catch(() => deps.think(conversationId)).catch((error: any): AgentReply => {
+  const think = () => deps.think(conversationId).catch(() => deps.think(conversationId)).catch((error: any): AgentReply => {
     console.error(`messenger: AI failed (${error?.name ?? "Error"} ${error?.status ?? ""})`);
     return { text: "", cards: [], handover: "The AI did not answer" };
   });
 
-  // Thinking takes seconds: a new message or a staff reply makes this one stale.
-  if (!(await waiting())) return "skipped";
-  if (reply.handover) return handOver(reply.handover);
-  if (!reply.text.trim() && !reply.cards.length && !reply.photos?.length) return handOver("The AI had no answer");
-
-  if (!(await deps.mayTry())) return "held";
+  let reply = (seen.reply = await think());
+  let release = await deps.claim(conversationId, messageId);
   try {
-    // The text last: it asks for the order, and stays in sight above the keyboard.
-    if (reply.cards.length) await deps.sendCards(conversationId, reply.cards);
-    if (reply.photos?.length) await deps.sendPhotos(conversationId, reply.photos);
-    if (reply.order) await deps.sendOrder(conversationId, reply.order, /[\u0980-\u09ff]/.test(reply.text));
-    if (reply.text.trim()) await deps.sendText(conversationId, reply.text.trim());
-  } catch (error: any) {
-    if (isRestriction(error)) return "held";
-    return handOver(`Meta did not accept the AI's reply: ${String(error?.message ?? "").slice(0, 200)}`);
+    // Thinking takes seconds: a new message or a staff reply makes this one stale.
+    const now = await waiting();
+    if (!now) return "skipped";
+    if (now[0].id !== messages[0].id) {
+      // Meanwhile the earlier of these messages were answered, so this reply would say it twice.
+      await release();
+      reply = seen.reply = await think();
+      release = await deps.claim(conversationId, messageId);
+      if (!(await waiting())) return "skipped";
+    }
+    return await send(reply);
+  } finally {
+    await release();
   }
-  await deps.markAnswered(conversationId, messageId);
-  return "sent";
 };
