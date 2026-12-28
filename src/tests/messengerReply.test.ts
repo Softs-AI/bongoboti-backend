@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, gaveSalam, isInternal, withoutSalamAnswer, lettersOf, promisesCall, runAgent, strangeCodes, openMessages } from "../messenger/agent";
+import { FOREIGN_LETTERS, asksLikeForm, gaveSalam, isInternal, wantsSalam, withoutApu, withSalam, withoutSalamAnswer, lettersOf, promisesCall, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
 import { MetaApiError, waitToldBy } from "../messenger/metaApi";
@@ -172,6 +172,7 @@ const callOf = (name: string, args: object) => ({ id: name, type: "function", ex
 const tools = {
   search: async (q: unknown) => ({ content: `found ${q}` }),
   details: async () => ({ content: "" }),
+  similar: async () => ({ content: "" }),
   show: () => ({ content: "shown", shown: [{ id: "A" } as any] }),
   photos: (id: unknown, numbers: unknown) => pickPhotos(id, numbers, new Map([["A", [{ key: "front", note: "front" }, { key: "border", note: "border" }]]])),
   quote: async () => ({ content: "100 BDT" }),
@@ -332,6 +333,39 @@ test("only a salam gets the answer to a salam", async () => {
   const greeted = clientOf(answer);
   assert.equal((await runAgent({ ...base, client: greeted.client, history: [user("আসসালামু আলাইকুম")] })).text, answer.content);
   assert.doesNotMatch(greeted.seen[0].messages[0].content, /did not give a salam/);
+});
+
+test("a customer who asks for a salam is given one", async () => {
+  const user = (content: string) => ({ role: "user" as const, content });
+  for (const wish of ["Salam de", "Amare salam de", "salam dilen na je", "salam den nai keno", "salam koi", "salam dite hoy janen na", "আমারে সালাম দে", "সালাম দিলেন না?", "say salam"]) assert.ok(wantsSalam([user(wish)]), wish);
+  for (const none of ["salam", "Assalamu alaikum, saree dekhan", "salam dilam", "slm apu", "সালাম আপু, শাড়ি দেখান", "salam nin", "Salam den mia dhaka".replace("den mia", "Denim")]) assert.ok(!wantsSalam([user(none)]), none);
+
+  const { client, seen } = clientOf({ content: "Walaikum assalam. Ji, bolun." });
+  assert.equal((await runAgent({ ...base, client, history: [user("Amare salam de")] })).text, "Assalamu alaikum. Ji, bolun.");
+  assert.match(seen[0].messages[0].content, /give THEM a salam/);
+  assert.equal(withSalam("ওয়ালাইকুম আসসালাম।"), "আসসালামু আলাইকুম।");
+  assert.equal(withSalam("Assalamu alaikum! Bhul hoye geche."), "Assalamu alaikum! Bhul hoye geche.");
+});
+
+test("nobody is called apu who did not use the word", () => {
+  const said = (content: string) => [{ role: "user", content }];
+  for (const [text, rest] of [
+    ["Assalamu alaikum apu! Kemon achen?", "Assalamu alaikum! Kemon achen?"],
+    ["Bhul hoise, apu. Dekhacchi.", "Bhul hoise. Dekhacchi."],
+    ["Apu, ei koyta dekhen.", "Ei koyta dekhen."],
+    ["জি আপু, আছে।", "জি, আছে।"],
+    ["Ji, ache.", "Ji, ache."],
+  ]) assert.equal(withoutApu(text, said("saree ache?")), rest);
+  assert.equal(withoutApu("Ji apu, ache.", said("apu saree ache?")), "Ji apu, ache.");
+});
+
+test("asking what kind of saree they want is sent back once", async () => {
+  for (const form of ["Apni kemon saree ba ki colour chacchen, ektu bolen toh?", "Apnar ki rokom shari bhalo lage?", "কেমন শাড়ি খুঁজছেন?"]) assert.ok(asksLikeForm(form), form);
+  for (const fine of ["Nijer jonno, naki gift?", "Saree ta kemon laglo?", "Kothay porben?", "Apni kemon achen?"]) assert.ok(!asksLikeForm(fine), fine);
+  const { client } = clientOf({ content: "Apni kemon saree chacchen?" }, { content: "Kothay porben?" });
+  const reply = await runAgent({ ...base, client });
+  assert.equal(reply.text, "Kothay porben?");
+  assert.deepEqual(reply.trace?.corrected, ["form_question"]);
 });
 
 test("the answer to a salam is taken out whole, in every spelling", () => {

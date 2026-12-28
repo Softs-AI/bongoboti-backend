@@ -3,6 +3,7 @@ import {
   allowLateUpdates,
   getAiResults,
   getConversation,
+  getCustomerOrders,
   getMessengerReport,
   getMessengerSettings,
   getTimeline,
@@ -13,6 +14,9 @@ import {
   replyToConversation,
   reportRolesOnly,
   saveMessengerSettings,
+  addNote,
+  deleteNote,
+  getInboxTeam,
   sendFileToConversation,
   sendOrderUpdate,
   testAlertEmail,
@@ -38,9 +42,11 @@ const one = [...staff, validConversationId];
 
 router.get("/results", staff, getAiResults);
 router.get("/report", TokenVerify, AdminVerify, reportRolesOnly, getMessengerReport);
+router.get("/team", staff, getInboxTeam);
 router.get("/conversations", staff, listConversations);
 router.get("/conversations/:id/messages", one, getConversation);
 router.get("/conversations/:id/timeline", one, getTimeline);
+router.get("/conversations/:id/orders", one, getCustomerOrders);
 router.post("/conversations/:id/reply", one, replyToConversation);
 router.post(
   "/conversations/:id/file",
@@ -51,6 +57,8 @@ router.post(
   sendFileToConversation,
 );
 router.post("/conversations/:id/order-update", one, sendOrderUpdate);
+router.post("/conversations/:id/notes", one, addNote);
+router.delete("/conversations/:id/notes/:noteId", one, deleteNote);
 router.post("/conversations/:id/read", one, markConversationRead);
 router.patch("/conversations/:id", one, updateConversation);
 

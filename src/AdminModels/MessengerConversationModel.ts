@@ -12,6 +12,14 @@ export interface MessengerConversationDocument extends Document {
   aiPausedUntil?: Date;
   needsHuman: boolean;
   humanReason: string;
+  /** Who of the staff looks after this customer. */
+  assignedTo?: { id: mongoose.Types.ObjectId; name: string };
+  /** Staff put it on top. */
+  urgent?: boolean;
+  /** No automatic follow-ups for this customer. */
+  noFollowUps?: boolean;
+  /** Only staff see these. The AI never reads them. */
+  notes?: { _id: mongoose.Types.ObjectId; text: string; by: string; byId: mongoose.Types.ObjectId; at: Date }[];
   /** When staff were last emailed about this customer. */
   alertedAt?: Date;
   unreadCount: number;
@@ -49,6 +57,10 @@ const MessengerConversationSchema = new Schema<MessengerConversationDocument>(
     aiPausedUntil: { type: Date },
     needsHuman: { type: Boolean, default: false },
     humanReason: { type: String, default: "" },
+    assignedTo: { type: new Schema({ id: Schema.Types.ObjectId, name: String }, { _id: false }), default: undefined },
+    urgent: { type: Boolean },
+    noFollowUps: { type: Boolean },
+    notes: { type: [{ text: String, by: String, byId: Schema.Types.ObjectId, at: Date }], default: undefined },
     alertedAt: { type: Date },
     unreadCount: { type: Number, default: 0 },
     lastText: { type: String, default: "" },

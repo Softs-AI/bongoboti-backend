@@ -3,7 +3,7 @@ import { customSocketIo } from "..";
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import { getGeminiClient } from "../assistant/geminiClient";
 import { createAdminNotification } from "../Utils/AdminNotifications";
-import { Card, pickShown, searchOrBrowse } from "../Utils/catalogueTools";
+import { Card, pickShown, searchOrBrowse, similarProducts } from "../Utils/catalogueTools";
 import { getAttributes } from "../Utils/attributeStore";
 import { callSettings } from "../calls/settings";
 import { withTimeout } from "../Utils/withTimeout";
@@ -11,6 +11,7 @@ import { bullRedisConnection } from "../workers/redisConnection";
 import { lettersOf, runAgent } from "./agent";
 import { emailStaff } from "./alerts";
 import { canReply } from "./events";
+import { openCase } from "./cases";
 import { noteDecision } from "./decisions";
 import { readAttachments } from "./files";
 import { memoryForAi, memoryForStaff } from "./memory";
@@ -146,7 +147,7 @@ export const alertEmails = async () => alertEmailsOr((await loadConnection())?.a
 /** In the admin panel, and by email. */
 export const notify = async (
   conversationId: string,
-  type: "messenger_needs_human" | "messenger_order_draft" | "messenger_order_update",
+  type: "messenger_needs_human" | "messenger_order_draft" | "messenger_order_update" | "messenger_assigned" | "automation",
   title: string,
   message: string,
   byEmail = true,
@@ -178,6 +179,7 @@ export const callTeam = async (conversationId: string, title: string, reason: st
     },
     { $set: { needsHuman: true, humanReason: reason, alertedAt: now } },
   ).lean();
+  await openCase(conversationId, reason);
   if (flagged) {
     const sofar = memoryForStaff(flagged.memory);
     await notify(conversationId, "messenger_needs_human", title, `${flagged.name || "Messenger customer"}: ${reason}${sofar ? `\n${sofar}` : ""}`);
@@ -283,6 +285,7 @@ const deps: ReplyDeps = {
       tools: {
         search: (query, maxPrice) => searchOrBrowse(query, known, maxPrice),
         details: (slug) => detailsWithKnowledge(slug, known, photos),
+        similar: (slug, maxPrice) => similarProducts(slug, known, maxPrice),
         photos: (productId, numbers) => pickPhotos(productId, numbers, photos),
         show: (ids) => pickShown(ids, known),
         quote: (items, insideDhaka) => quoteOrder(conversationId, items, insideDhaka),

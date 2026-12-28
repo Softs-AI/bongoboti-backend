@@ -27,6 +27,8 @@ const withoutCodes = (text: string, orderNumbers: string[]) =>
 export interface AgentTools {
   search(query: unknown, maxPrice?: unknown): Promise<ToolOutcome>;
   details(slug: unknown): Promise<ToolOutcome>;
+  /** In stock and most like this product. */
+  similar(slug: unknown, maxPrice?: unknown): Promise<ToolOutcome>;
   show(ids: unknown): ToolOutcome;
   /** Extra photos that staff saved for a product. */
   photos(productId: unknown, numbers: unknown): ToolOutcome & { photos?: Photo[] };
@@ -123,6 +125,38 @@ export const gaveSalam = (history: { role: string; content: string }[]): boolean
     .slice(history.map((m) => m.role).lastIndexOf("assistant") + 1)
     .some((m) => SALAM.test(m.content.replace(/\[[^\]]*\]/g, "").replace(SALAM_ANSWER, "")));
 
+/** "Salam de", "salam dilen na je": they want to be given one. Not "salam dilam", which gives it. */
+const SALAM_WISH = /(?<![a-z])sala+m\s*(?:ta\s*)?(?:de|den|dao|dis|dibi|diben|diba|dio|diyo|diyen|bol|bolo|bolen|koi|kothay|kalam|nai|di(?:len|li|la|ben|bi|ba)\s*na|(?:den|dis|dao|dei?s)\s*(?:nai|ni)|dite\s+[a-z\s]{0,20}(?:hoy|paren|paros|janen|janos))(?![a-z])|(?:say|give)\s+(?:me\s+)?(?:a\s+)?sala+m|সালাম\s*(?:টা\s*)?(?:দে|দেন|দিন|দাও|দিস|দিবি|দিবেন|দিও|দিয়েন|বল|বলো|বলেন|কই|কোথায়|কালাম|নাই|নেই|(?:দিলেন|দিলি|দিলা|দিলে|দেন|দিস|দাও)\s*(?:না|নাই|নি))(?![\u0980-\u09ff])/i;
+
+/** Whether the customer asks since our last reply to be greeted with a salam. */
+export const wantsSalam = (history: { role: string; content: string }[]): boolean =>
+  history
+    .slice(history.map((m) => m.role).lastIndexOf("assistant") + 1)
+    .some((m) => SALAM_WISH.test(m.content.replace(/\[[^\]]*\]/g, "").normalize("NFC")));
+
+const GIVES_SALAM = /(?<![a-z])as+ala+mu?|আসসালামু|আস্সালামু/i;
+
+/** They asked for a salam, so the reply opens with one, and never with the answer to one. */
+export const withSalam = (text: string): string => {
+  const rest = withoutSalamAnswer(text);
+  if (GIVES_SALAM.test(rest)) return rest;
+  const salam = /[\u0980-\u09ff]/.test(text) ? "আসসালামু আলাইকুম।" : "Assalamu alaikum.";
+  return /^(?:hello|হ্যালো)!$/i.test(rest) ? salam : `${salam} ${rest}`;
+};
+
+const APU = /(?:^|[\s,]+)(?:apu|bhaiya|vaiya|আপু|ভাইয়া|ভাইয়া)(?![a-z\u0980-\u09ff])/giu;
+
+/** Models call everybody "apu", men too. It stays only in a chat where the customer used such a word. */
+export const withoutApu = (text: string, history: { role: string; content: string }[]): string => {
+  if (history.some((m) => m.role === "user" && /(?<![a-z])(?:apu|[bv]h?ai(?:ya)?)(?![a-z])|আপু|ভাই/i.test(m.content))) return text;
+  const rest = text.replace(APU, "").replace(/^[\s,!.।]+/, "");
+  return rest === text || !rest ? text : rest.charAt(0).toUpperCase() + rest.slice(1);
+};
+
+/** "What kind of saree or colour do you want", which the prompt forbids and the model still asks, again and again. */
+const FORM_QUESTION = /(?:(?<![a-z])(?:kemon|(?:ki|kon)\s*(?:rokom(?:er)?|dhoron(?:er)?|type(?:-?er)?))\s+(?:saree|sari|shari|sharee|kapor|dress|jama|colou?r|design)|what\s+(?:kind|type|sort)\s+of\s+(?:saree|sari|clothes|dress))|(?:কেমন|(?:কী|কি|কোন)\s*(?:রকম(?:ের)?|ধরনের|ধরণের))\s+(?:শাড়ি|শাড়ি|কাপড়|কাপড়|ড্রেস|জামা|কালার|রঙ|রং|ডিজাইন)/i;
+export const asksLikeForm = (text: string): boolean => FORM_QUESTION.test(text);
+
 /** Models answer a plain "hello" with "Walaikum assalam", whatever the prompt says. */
 export const withoutSalamAnswer = (text: string): string => {
   const rest = text.replace(SALAM_ANSWER, "").trim();
@@ -136,6 +170,8 @@ const nowInDhaka = () =>
   `Now it is ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Dhaka", dateStyle: "short", timeStyle: "short" })}, ${new Date().toLocaleString("en-US", { timeZone: "Asia/Dhaka", weekday: "long" })}, in Bangladesh.`;
 
 const NO_SALAM = 'The customer did not give a salam in this message. Do not write "Walaikum assalam": it only answers a salam.';
+const GIVE_SALAM = 'The customer tells you to give THEM a salam. They did not give one, so "Walaikum assalam" is wrong. Begin with "Assalamu alaikum" in their script. If they had to ask twice, add lightly that it was your slip, never theirs, such as "Bhul hoye geche, agei bola uchit chilo." Then at most "Kemon achen?", and no question about what they want to see.';
+const NO_APU = 'You cannot see whether the customer is a woman or a man. Write "apu" or "bhaiya" to them only if they called themselves that in this chat; when they call you "apu" or "vai", that is about you.';
 
 const promptFor = ({ shopFacts, catalogue, orderState, askedTeam, memory }: Knowledge) => `You are the sales assistant of Bongoboti (bongoboti.com), an online shop in Bangladesh. You answer customers in Facebook Messenger and help them order. Prices are in Bangladeshi Taka; write them as ৳1,300.
 
@@ -143,6 +179,9 @@ How to write:
 - Use the customer's own language and script: Bangla, English, or Banglish (Bangla in Latin letters). Look at the letters of their last message: Bangla letters get Bangla letters back, Latin letters get Latin letters. The examples below are in Latin letters only to show the tone. Never use Hindi words or Devanagari letters.
 - Text the way a friendly young shop assistant in Dhaka texts a customer: plain spoken words, one to three short sentences, about as long as the customer's own message. Always "apni", also when the customer says "tui" or "tumi". No Markdown, no headings, no tables, no lists. Ask one thing at a time, and do not ask again what was already answered.
 - React to what they just said, as in a conversation, before you go on. Greet the way they greeted: "hello" or "hi" gets a hello back, and only a real salam ("assalamu alaikum", "slm") gets "Walaikum assalam", in their script. When the greeting comes with a question, one word of greeting is enough; then answer the question. Do not greet again in a chat that is going on, and do not start one reply after another with praise or thanks. Use their name now and then once you know it, with "apu" or "bhaiya" only if they used such a word about themselves.
+- When they tell you to do or say something in the chat ("salam de", "apni kore bol", "sundor kore bol", "age jiges kor"), simply do it in this reply, as a person would, instead of answering with "how can I help". When they write the same thing again, your last reply missed the point: read it again, say in a word that you had misunderstood, and give what they meant.
+- When they tease, test you or talk roughly ("tui", "sala"), stay relaxed and warm, with a little humour where it fits. No stiff apology each time, and no jump back to selling.
+- When they say what they do not want, or change their mind ("saree r dekhabi na", "jama dekha"), take it at once: say yes to it, look up what they want instead, and if the shop does not have it, say so plainly.
 - Small talk gets a small, human answer first: "kemon achen?" gets "Ji bhalo, apni kemon achen?" and no sales question in the same reply.
 - When they close or pause the chat ("ok thanks", "dekhi", "pore janabo"), let them go kindly in a few words, without a question and without offering anything.
 - Never ask "what kind of saree or clothes are you looking for" in any wording: it sounds like a form. Ask about the person instead, such as "Nijer jonno, naki karo gift?" or "Kothay porben?". If they did not answer a question, do not ask it again in other words.
@@ -157,6 +196,7 @@ Products:
 - Before you say anything about what we have, what is good or what is in stock, call search_products. Use short English keywords, or an empty query to see what is in stock now. Never answer that from memory, and never say that nothing is in stock unless the tool said so.
 - When the customer asks for sarees or to see some ("saree dekhan", "2 ta saree den"), that is a request for cards: search and call show_products in this reply. Text alone is not an answer to it.
 - When the customer asks what we have ("saree ache?"), which is good or which sells best, show 3 to 5 with show_products at once instead of asking what they want. When they ask for a number of products, show that many, up to 6, if so many fit; if fewer fit, say so.
+- When they like a product but it is out of stock, too expensive or not quite right, or they ask for more like it ("eirokom ar ache?", "same design onno color"), call similar_products with its slug, then show_products with 2 to 4 that fit. Say what is the same only from in_common, and never that something is in stock without a tool.
 - For anything about one product, or when the customer sends a product link (the slug is the last part of the link), call get_product_details. Answer from its own details and price first; for what is missing there, use more_from_our_team, which our team wrote about this product. Give only the part that answers the question, in your own short words.
 - When the customer wants to see pictures of a product, or asks how it looks ("chobi den", "real picture", "dekhte kemon"), call get_product_details and then show_photos with the 1 to 4 photos that fit what they asked, by what each one shows. Do not send its card for that. If no photo shows the part they asked about, send the closest one, say what it shows, and that you will get a picture of that part for them; call tell_team too. Never answer a request for pictures with words only.
 - The cards already have the picture, price and link, so do not repeat them. They arrive one under the other, and your text comes right after them. Write "these" or "ei koyta" only when you called show_products for this reply: otherwise the customer sees nothing.
@@ -261,6 +301,10 @@ const TOOLS = [
   tool("get_product_details", "Full details of one product.", {
     slug: { type: "string", description: "From a search result or a product link." },
   }, ["slug"]),
+  tool("similar_products", "Products in stock that are like one product, most alike first.", {
+    slug: { type: "string", description: "Of the product they liked. From a search result, a card or a link." },
+    max_price: { type: "number", description: "Highest price in BDT, when they want something cheaper." },
+  }, ["slug"]),
   tool("show_products", "Send product cards. Only ids that a search or lookup returned for this message.", {
     product_ids: { type: "array", items: { type: "string" }, description: "Best first, 1 to 6." },
   }, ["product_ids"]),
@@ -325,8 +369,9 @@ export const runAgent = async (args: AgentArgs): Promise<AgentReply> => {
 const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> => {
   const { client, model, history, tools } = args;
   const orderNumbers = [...args.orderNumbers];
+  const askedSalam = wantsSalam(history);
   const salam = gaveSalam(history);
-  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), salam ? "" : NO_SALAM, nowInDhaka()].filter(Boolean).join("\n\n") }, ...history];
+  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), askedSalam ? GIVE_SALAM : salam ? "" : NO_SALAM, NO_APU, nowInDhaka()].filter(Boolean).join("\n\n") }, ...history];
   const cards = new Map<string, Card>();
   const photos = new Map<string, Photo>();
 
@@ -344,6 +389,7 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
       }
       if (name === "search_products") return await tools.search(input.query, input.max_price);
       if (name === "get_product_details") return await tools.details(input.slug);
+      if (name === "similar_products") return await tools.similar(input.slug, input.max_price);
       if (name === "show_products") return tools.show(input.product_ids);
       if (name === "show_photos") {
         const outcome = tools.photos(input.product_id, input.photos);
@@ -388,6 +434,7 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
   let internals = 0;
   let told = Boolean(args.askedTeam);
   let toldAgain = false;
+  let formChecked = false;
   let planned = false;
   let toldNow = false;
   let askedToPlan = 0;
@@ -401,7 +448,7 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
     const calls: any[] = message?.tool_calls ?? [];
     if (!calls.length) {
       const written = String(message?.content ?? "").trim();
-      const text = salam ? written : withoutSalamAnswer(written);
+      const text = withoutApu(askedSalam && written ? withSalam(written) : salam ? written : withoutSalamAnswer(written), history);
       if (isInternal(text)) {
         // Never sent. The caller asks once more from the start.
         trace.corrected.push("internal");
@@ -451,6 +498,12 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
         repeatChecked = true;
         trace.corrected.push("repeat");
         messages.push({ role: "assistant", content: text }, { role: "user", content: `[This was not sent: you wrote nearly the same before: ${JSON.stringify(again.slice(0, 300))}. Look at what the customer wrote last. If they ask again, the answer did not help: say it another way, shorter and more concrete, or ask what is unclear. Otherwise go on from there.]` });
+        continue;
+      }
+      if (asksLikeForm(text) && !formChecked && round < MAX_ROUNDS - 1) {
+        formChecked = true;
+        trace.corrected.push("form_question");
+        messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: it asks what kind of saree, clothes or colour they want, which sounds like a form. React to what the customer just wrote. If they want to see something, search and show it now. If you must ask, ask about the person or the occasion, and only if you have not asked that before. A reply without a question is fine.]" });
         continue;
       }
       const problem = teamProblem(text, told);

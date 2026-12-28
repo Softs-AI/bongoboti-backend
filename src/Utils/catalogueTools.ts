@@ -150,6 +150,43 @@ export const getProductDetails = async (input: unknown, known: Map<string, Card>
   };
 };
 
+const MAX_SIMILAR = 6;
+
+/** How alike two products are: shared attribute values first, then the category and the price. Exported for tests. */
+export const likeness = (a: any, b: any): number => {
+  const price = (p: any) => p.discountPrice || p.price || 0;
+  const values = new Set((a.optionIds ?? []).map(String));
+  const shared = (b.optionIds ?? []).filter((id: unknown) => values.has(String(id))).length;
+  const gap = price(a) ? Math.abs(price(a) - price(b)) / price(a) : 1;
+  return shared * 2 + (a.productCategory && a.productCategory === b.productCategory ? 1 : 0) + Math.max(0, 1 - gap * 2);
+};
+
+/** Products in stock that are most like this one. */
+export const similarProducts = async (input: unknown, known: Map<string, Card>, maxPrice?: unknown): Promise<ToolOutcome> => {
+  const slug = typeof input === "string" ? input.trim() : "";
+  const one: any = slug ? await Product.findOne({ slug }).select(`${CARD_FIELDS} optionIds`).lean() : null;
+  if (!one) return { content: `No product with slug "${slug}". Search first.`, isError: true };
+  const others: any[] = await Product.find({ isAvailable: true, slug: { $ne: slug }, ...upTo(maxPrice), $or: [{ optionIds: { $in: one.optionIds ?? [] } }, { productCategory: one.productCategory }] })
+    .limit(200)
+    .select(`${CARD_FIELDS} optionIds`)
+    .lean();
+  const best = others.sort((a, b) => likeness(one, b) - likeness(one, a)).slice(0, MAX_SIMILAR);
+  if (!best.length) return { content: "Nothing like it is in stock." };
+  best.forEach((p) => known.set(p.id, toCard(p)));
+  const names = new Map((await getAttributes()).flatMap((a) => a.values.map((v) => [String(v._id), v.name] as const)));
+  return {
+    content: `In stock, most alike first: ${JSON.stringify(
+      best.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        price_bdt: p.discountPrice || p.price,
+        in_common: (p.optionIds ?? []).filter((id: unknown) => (one.optionIds ?? []).some((o: unknown) => String(o) === String(id))).map((id: unknown) => names.get(String(id))).filter(Boolean),
+      })),
+    )}`,
+  };
+};
+
 export const pickShown = (input: unknown, known: Map<string, Card>): ToolOutcome => {
   const ids = Array.isArray(input)
     ? input.filter((id): id is string => typeof id === "string")

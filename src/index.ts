@@ -20,6 +20,7 @@ import { startBirthdayGreetingScheduler } from "./Utils/BirthdayGreeting";
 import { startMessengerWorker } from "./messenger/queue";
 import { startOrderUpdates } from "./messenger/orderUpdates";
 import { startMessengerReviews } from "./messenger/reviews";
+import { startAutomations } from "./automation/engine";
 import { startCallWorker } from "./calls/queue";
 // import "./workers/orderWorker";
 
@@ -136,6 +137,7 @@ mongoose
       startMessengerReviews();
       startOrderUpdates();
       startCallWorker();
+      startAutomations();
     })
   )
   .catch(() => console.log("Database Connection Failed"));

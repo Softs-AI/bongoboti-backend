@@ -956,6 +956,59 @@ export const readTools: AssistantTool[] = [
     },
   }),
 
+  readTool({
+    name: "stock_alerts",
+    description:
+      "How the stock stands: how many products are in stock, running low or out of stock, and the ones that run out first. Use for questions about stock, low stock or what to buy again.",
+    permissions: ["reports.view"],
+    schema: objectSchema(),
+    async call(_args, ctx) {
+      const stock = asRec(asRec((await get(ctx, "/dashboard/store-insights"))?.result).stock);
+      return {
+        inStock: hide(ctx, "count", num(stock.inStock)),
+        runningLow: hide(ctx, "count", num(stock.lowStock)),
+        outOfStock: hide(ctx, "count", num(stock.outOfStock)),
+        lowMeans: `fewer than ${num(stock.lowStockThreshold)} pieces`,
+        runOutFirst: asList(stock.runningLow).map((p) => ({ name: hide(ctx, "product", p.name), productId: hide(ctx, "code", p.id), left: hide(ctx, "count", num(p.stock)) })),
+      };
+    },
+  }),
+
+  readTool<{ days?: number }>({
+    name: "messenger_team_report",
+    description:
+      "How Messenger went in the last N days: customers who wrote, answer times, orders and sales of the AI and of each member of staff, calls for a person (complaints and other help) opened, settled and still waiting, and who has how many customers now. Use for staff performance, AI performance, complaints and unanswered customers. For what a complaint says, send the merchant to the Messenger inbox.",
+    permissions: ["dashboard.view"],
+    schema: objectSchema({ days: lastDays(7) }),
+    async call(args, ctx) {
+      const report = await get(ctx, "/messenger/report", { from: dhakaDay((args.days ?? 7) - 1), to: dhakaDay(0) });
+      const minutes = (seconds: unknown) => (seconds === null || seconds === undefined ? undefined : hide(ctx, "count", Math.max(1, Math.round(num(seconds) / 60))));
+      const work = (row: Rec) =>
+        compact({
+          customers: hide(ctx, "count", num(row.customers)),
+          orders: hide(ctx, "count", num(row.orders)),
+          sales: money(ctx, num(row.amount)),
+          usualAnswerMinutes: minutes(row.answerSeconds),
+          successRate: row.successRate === null ? undefined : hide(ctx, "percent", num(row.successRate)),
+        });
+      const cases = asRec(report?.cases);
+      return {
+        days: args.days ?? 7,
+        customersWhoWrote: hide(ctx, "count", num(report?.customers)),
+        ai: work(asRec(report?.ai)),
+        staff: asList(report?.people).map((p) => ({ name: hide(ctx, "customer", p.name), ...work(p) })),
+        callsForAPerson: compact({
+          opened: hide(ctx, "count", num(cases.opened)),
+          settled: hide(ctx, "count", num(cases.settled)),
+          waitingNow: hide(ctx, "count", num(cases.waiting)),
+          usualMinutesToSettle: minutes(cases.settleSeconds),
+          settledBy: asList(cases.people).map((p) => ({ name: hide(ctx, "customer", p.name), settled: hide(ctx, "count", num(p.settled)) })),
+        }),
+        assignedNow: asList(cases.workload).map((p) => ({ name: hide(ctx, "customer", p.name), customers: hide(ctx, "count", num(p.customers)), waiting: hide(ctx, "count", num(p.waiting)) })),
+      };
+    },
+  }),
+
   readTool<{ quiet?: boolean }>({
     name: "list_coupons",
     description:

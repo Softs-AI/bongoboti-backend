@@ -15,6 +15,8 @@ export type AdminNotificationType =
   | "messenger_needs_human"
   | "messenger_order_draft"
   | "messenger_order_update"
+  | "messenger_assigned"
+  | "automation"
   | "confirmation_call";
 
 export type AdminNotificationSeverity = "info" | "warning" | "critical";

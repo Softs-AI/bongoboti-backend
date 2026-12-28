@@ -1,6 +1,8 @@
 import { RequestHandler } from "express";
 import { Types } from "mongoose";
 import IncompleteOrders from "../AdminModels/IncompleteOrderModel";
+import MessengerCase from "../AdminModels/MessengerCaseModel";
+import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import Cart from "../Models/CardModel";
 import { BongobotikaChatSession } from "../Models/BongobotikaChatModel";
 import Order from "../Models/OrderModel";
@@ -28,6 +30,26 @@ const DELIVERED = "Delivered";
 const DAY = 24 * 60 * 60 * 1000;
 
 const round = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** What Messenger knows of them. Their chat is found by an order made in it. */
+const messengerOf = async (orders: any[]) => {
+  const chat = orders.length
+    ? await MessengerConversation.findOne({ orders: { $in: orders.map((o) => o._id) } }).sort({ lastMessageAt: -1 }).select("memory conduct assignedTo lastMessageAt").lean()
+    : null;
+  if (!chat) return null;
+  const cases = await MessengerCase.find({ conversationId: chat._id }).sort({ openedAt: -1 }).limit(10).select("reason openedAt closedAt closedBy").lean();
+  return {
+    conversationId: String(chat._id),
+    lastMessageAt: chat.lastMessageAt,
+    assignedTo: chat.assignedTo?.name ?? "",
+    rating: chat.conduct?.rating ?? null,
+    summary: chat.memory?.summary ?? "",
+    facts: (chat.memory?.facts ?? []).map((f) => f.text),
+    mood: chat.memory?.mood ?? "",
+    stage: chat.memory?.stage ?? "",
+    cases,
+  };
+};
 
 /** Last 10 digits, so 8801…, +8801… and 01… match. */
 const phoneKey = (phone?: string) => String(phone ?? "").replace(/\D/g, "").slice(-10);
@@ -391,6 +413,7 @@ export const adminGetCustomerProfile: RequestHandler = async (req, res) => {
           incompleteCheckouts: (incomplete as any[]).length,
         },
         timeline: timeline.slice(0, 100),
+        messenger: await messengerOf(orders as any[]),
       },
     });
   } catch (error: any) {

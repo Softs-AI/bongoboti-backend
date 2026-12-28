@@ -8,14 +8,17 @@ import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage from "../AdminModels/MessengerMessageModel";
 import { loadGeminiKey } from "../assistant/geminiKey";
 import { S3_BUCKET } from "../Config";
+import Users from "../Models/UserModels";
 import { emailStaff } from "../messenger/alerts";
+import { closeCase } from "../messenger/cases";
 import { canStaffReply } from "../messenger/events";
 import { mimeTypeOf } from "../messenger/files";
 import { MetaApiError, registerWebhook, subscribePage, testConnection } from "../messenger/metaApi";
 import { draftSessionId } from "../messenger/orderDraft";
+import { chatsWith, customerOrders, orderStates } from "../messenger/orderState";
 import { createOrderTemplates, sendLateUpdate } from "../messenger/orderUpdates";
 import { readPeriod } from "../messenger/performance";
-import { answerWaiting, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
+import { answerWaiting, notify, pingInbox, sendAndStoreFile, sendAndStoreText } from "../messenger/queue";
 import { messengerReport } from "../messenger/report";
 import { customerTimeline } from "../messenger/customerTimeline";
 import { loadRestriction } from "../messenger/restriction";
@@ -67,9 +70,16 @@ export const listConversations: RequestHandler = async (req, res) => {
     const draftIds: string[] = (await IncompleteOrders.distinct("sessionId", { sessionId: /^messenger-/ }))
       .map((id: string) => id.replace("messenger-", ""))
       .filter((id: string) => mongoose.isValidObjectId(id));
+    const wanted = (["pending", "progress", "likely"] as const).find((state) => req.query.only === `order_${state}`);
+    const byOrder = wanted ? await chatsWith(wanted, draftIds) : null;
     const filter: any = {
+      ...(byOrder ? { $and: [{ _id: { $in: byOrder } }] } : {}),
       ...(req.query.filter === "human" ? { needsHuman: true } : {}),
       ...(req.query.filter === "draft" ? { _id: { $in: draftIds } } : {}),
+      ...(req.query.only === "unread" ? { unreadCount: { $gt: 0 } } : {}),
+      ...(req.query.only === "urgent" ? { urgent: true } : {}),
+      ...(req.query.only === "mine" ? { "assignedTo.id": req.body.user._id } : {}),
+      ...(req.query.only === "unassigned" ? { needsHuman: true, assignedTo: null } : {}),
     };
     if (search) {
       const match = { $regex: escapeRegex(search), $options: "i" };
@@ -77,15 +87,17 @@ export const listConversations: RequestHandler = async (req, res) => {
       filter.$or = [{ name: match }, { psid: match }, { _id: { $in: inMessages } }];
     }
     const [results, totalCount, needsHumanCount, restriction] = await Promise.all([
-      MessengerConversation.find(filter).sort({ lastMessageAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+      MessengerConversation.find(filter).select("-notes -memory.summary -memory.facts -memory.open").sort({ urgent: -1, lastMessageAt: -1 }).skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
       MessengerConversation.countDocuments(filter),
       MessengerConversation.countDocuments({ needsHuman: true }),
       loadRestriction(),
     ]);
     const drafts = new Set(draftIds);
+    const rows = results.map((c) => ({ ...c, hasDraft: drafts.has(String(c._id)) }));
+    const states = await orderStates(rows);
     return res.json({
       success: true,
-      results: results.map((c) => ({ ...c, hasDraft: drafts.has(String(c._id)) })),
+      results: rows.map(({ memory, ...row }) => ({ ...row, order: states.get(String(row._id)) })),
       totalCount,
       totalPage: Math.ceil(totalCount / PAGE_SIZE) || 1,
       needsHumanCount,
@@ -143,7 +155,17 @@ export const getTimeline: RequestHandler = async (req, res) => {
   }
 };
 
-const sendAsStaff = async (res: any, id: string, send: () => Promise<void>) => {
+/** How many orders this customer made and where each one is. */
+export const getCustomerOrders: RequestHandler = async (req, res) => {
+  try {
+    const found = await customerOrders(req.params.id);
+    return found ? res.json({ success: true, ...found }) : fail(res, 404, "Conversation not found");
+  } catch (error) {
+    return failed(res, "orders", error);
+  }
+};
+
+const sendAsStaff = async (res: any, id: string, staffName: string, send: () => Promise<void>) => {
   const conversation = await MessengerConversation.findById(id).lean();
   if (!conversation) return fail(res, 404, "Conversation not found");
   if (!canStaffReply(conversation.lastCustomerMessageAt, new Date())) {
@@ -156,6 +178,7 @@ const sendAsStaff = async (res: any, id: string, send: () => Promise<void>) => {
     { _id: id },
     { $set: { needsHuman: false, humanReason: "", unreadCount: 0 }, $max: { answeredUpTo: new Date() } },
   );
+  await closeCase(id, staffName);
   pingInbox();
   return res.json({ success: true });
 };
@@ -169,7 +192,7 @@ export const sendFileToConversation: RequestHandler = async (req, res) => {
     if (!(mimeType in SENDABLE)) return fail(res, 400, "Only photos and voice messages can be sent.");
     const { type, extension } = SENDABLE[mimeType as keyof typeof SENDABLE];
     const name = `messenger-${randomUUID()}.${extension}`;
-    return await sendAsStaff(res, id, async () => {
+    return await sendAsStaff(res, id, res.locals.user?.name ?? "", async () => {
       const Key = `others/${name}`;
       await s3Config.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key, Body: data, ContentType: mimeType }));
       await sendAndStoreFile(id, { type, mimeType, name, data }, Key, res.locals.user?.name ?? "");
@@ -192,7 +215,7 @@ export const replyToConversation: RequestHandler = async (req, res) => {
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text) return fail(res, 400, "Write a message first.");
     if (text.length > MAX_REPLY) return fail(res, 400, `A message can have at most ${MAX_REPLY} characters.`);
-    return await sendAsStaff(res, id, () => sendAndStoreText(id, text, { from: "admin", adminName: req.body.user?.name ?? "" }));
+    return await sendAsStaff(res, id, req.body.user?.name ?? "", () => sendAndStoreText(id, text, { from: "admin", adminName: req.body.user?.name ?? "" }));
   } catch (error) {
     pingInbox();
     return failed(res, "reply", error);
@@ -215,18 +238,81 @@ export const sendOrderUpdate: RequestHandler = async (req, res) => {
   }
 };
 
+/** Staff a conversation can be given to. Names only. */
+const inboxStaff = () =>
+  Users.find({ role: { $in: INBOX_ROLES }, isSuspended: { $ne: true } }).select("name role").sort({ name: 1 }).lean();
+
+export const getInboxTeam: RequestHandler = async (_req, res) => {
+  try {
+    return res.json({ success: true, results: (await inboxStaff()).map((u: any) => ({ id: String(u._id), name: u.name, role: u.role })) });
+  } catch (error) {
+    return failed(res, "team", error);
+  }
+};
+
+const MAX_NOTE = 1000;
+const MAX_NOTES = 100;
+
+export const addNote: RequestHandler = async (req, res) => {
+  try {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) return fail(res, 400, "Write a note first.");
+    if (text.length > MAX_NOTE) return fail(res, 400, `A note can have at most ${MAX_NOTE} characters.`);
+    const { modifiedCount } = await MessengerConversation.updateOne(
+      { _id: req.params.id },
+      { $push: { notes: { $each: [{ text, by: req.body.user.name ?? "", byId: req.body.user._id, at: new Date() }], $slice: -MAX_NOTES } } },
+      { timestamps: false },
+    );
+    if (!modifiedCount) return fail(res, 404, "Conversation not found");
+    pingInbox();
+    return res.json({ success: true });
+  } catch (error) {
+    return failed(res, "add note", error);
+  }
+};
+
+/** Everybody may take back their own notes, a super admin all. */
+export const deleteNote: RequestHandler = async (req, res) => {
+  try {
+    const { user } = req.body;
+    if (!mongoose.isValidObjectId(req.params.noteId)) return fail(res, 404, "Note not found");
+    const mine = user.role === "super-admin" ? {} : { byId: user._id };
+    const { modifiedCount } = await MessengerConversation.updateOne(
+      { _id: req.params.id },
+      { $pull: { notes: { _id: req.params.noteId, ...mine } } },
+      { timestamps: false },
+    );
+    if (!modifiedCount) return fail(res, 403, "Only the person who wrote a note can delete it.");
+    pingInbox();
+    return res.json({ success: true });
+  } catch (error) {
+    return failed(res, "delete note", error);
+  }
+};
+
 export const updateConversation: RequestHandler = async (req, res) => {
   try {
-    const { aiOn, needsHuman } = req.body ?? {};
-    if (typeof aiOn !== "boolean" && needsHuman !== false) return fail(res, 400, "Nothing to change");
+    const { aiOn, needsHuman, urgent, noFollowUps, assignedTo } = req.body ?? {};
+    const assigns = assignedTo === null || typeof assignedTo === "string";
+    if (typeof aiOn !== "boolean" && needsHuman !== false && typeof urgent !== "boolean" && typeof noFollowUps !== "boolean" && !assigns) return fail(res, 400, "Nothing to change");
+    const person: any = assignedTo ? (await inboxStaff()).find((u: any) => String(u._id) === assignedTo) : null;
+    if (assignedTo && !person) return fail(res, 400, "This person cannot open the Messenger inbox.");
     const conversation = await MessengerConversation.findByIdAndUpdate(req.params.id, {
       $set: {
         ...(typeof aiOn === "boolean" ? { aiOn } : {}),
         ...(needsHuman === false ? { needsHuman: false, humanReason: "" } : {}),
+        ...(typeof urgent === "boolean" ? { urgent } : {}),
+        ...(typeof noFollowUps === "boolean" ? { noFollowUps } : {}),
+        ...(person ? { assignedTo: { id: person._id, name: person.name } } : {}),
       },
-      ...(aiOn ? { $unset: { aiPausedUntil: "" } } : {}),
+      $unset: { ...(aiOn ? { aiPausedUntil: "" } : {}), ...(assigns && !person ? { assignedTo: "" } : {}) },
     }).lean();
     if (!conversation) return fail(res, 404, "Conversation not found");
+    if (needsHuman === false) await closeCase(req.params.id, req.body.user?.name ?? "");
+    // The person hears of it, unless they took it themselves.
+    if (person && String(person._id) !== String(req.body.user?._id) && String(conversation.assignedTo?.id) !== assignedTo) {
+      await notify(req.params.id, "messenger_assigned", `Messenger customer given to ${person.name}`, `${conversation.name || "A customer"}, by ${req.body.user?.name ?? "staff"}.${conversation.humanReason ? ` ${conversation.humanReason}` : ""}`, false);
+    }
     if (aiOn) await answerWaiting(req.params.id).catch(() => undefined);
     pingInbox();
     return res.json({ success: true });

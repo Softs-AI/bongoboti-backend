@@ -40,6 +40,7 @@ import AdminMetaCatalogRoutes from "./AdminMetaCatalogRoutes";
 import AdminAiRoutes from "./AdminAiRoutes";
 import AdminAssistantRoutes from "./AdminAssistantRoutes";
 import AdminMessengerRoutes from "./AdminMessengerRoutes";
+import AdminAutomationRoutes from "./AdminAutomationRoutes";
 import AdminCallRoutes from "./AdminCallRoutes";
 import AdminAttributeRoutes from "./AdminAttributeRoutes";
 
@@ -93,4 +94,5 @@ router.use("/assistant", AdminAssistantRoutes);
 router.use("/attributes", AdminAttributeRoutes);
 router.use("/messenger", AdminMessengerRoutes);
 router.use("/calls", AdminCallRoutes);
+router.use("/automations", AdminAutomationRoutes);
 export default router;

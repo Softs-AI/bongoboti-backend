@@ -1,6 +1,7 @@
 import MessengerConversation from "../AdminModels/MessengerConversationModel";
 import MessengerMessage, { MessengerMessageDocument } from "../AdminModels/MessengerMessageModel";
 import type { Card } from "../Utils/catalogueTools";
+import { closeCase } from "./cases";
 import type { ShownBefore } from "./memory";
 import { Attachment, IncomingEvent, ReactionEvent, ReadEvent, REPLY_WINDOW_MS } from "./events";
 
@@ -53,6 +54,7 @@ export const storeEvent = async (event: IncomingEvent) => {
         ...(from === "customer" ? { $inc: { unreadCount: 1 } } : {}),
       },
     );
+    if (from === "page") await closeCase(conversationId, "Facebook inbox");
     return { conversationId, messageId: String(message._id), isNew: true, hasName: Boolean(conversation.name), pausedUntil: conversation.aiPausedUntil };
   } catch (error) {
     if (!isDuplicate(error)) throw error;
