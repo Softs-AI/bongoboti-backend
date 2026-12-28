@@ -97,6 +97,13 @@ test("the hourly limit is told to the customer only once", async () => {
   assert.deepEqual(log.texts, []);
 });
 
+test("the AI answers up to 20 times an hour, so Meta does not take the Page for a spammer", async () => {
+  for (const [sofar, outcome] of [[19, "sent"], [20, "handover"]] as const) {
+    const { deps } = setup({ aiRepliesLastHour: async () => sofar });
+    assert.equal(await answerConversation(job, deps), outcome);
+  }
+});
+
 test("unreadable files, limits, failures and empty replies go to a person", async () => {
   const cases: { patch: Partial<ReplyDeps>; text?: string }[] = [
     // The question often comes right after the photo.

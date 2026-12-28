@@ -24,15 +24,13 @@ import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDra
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction } from "./restriction";
 import { alertEmailsOr, loadConnection } from "./settings";
-import { aiMessagesLastHour, aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
+import { aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
 
 const QUEUE = "messenger-replies";
 /** Customers often send one thought as several messages. */
 const WAIT_MS = 2500;
 /** Staff are not emailed about the same customer more often than this. */
 const ALERT_AGAIN_MS = 60 * 60 * 1000;
-/** From this many AI messages to a customer in an hour, several cards go out as one message. */
-const BUSY_CHAT = 12;
 /** Between customers after a restriction, so the first answers do not bring the next one. */
 const RELEASE_GAP_MS = 20 * 1000;
 
@@ -227,21 +225,9 @@ const deps: ReplyDeps = {
   sendText: (id, text) => sendAndStoreText(id, text, { from: "ai" }),
   async sendCards(conversationId, products) {
     const { connection, conversation } = await target(conversationId);
-    // One message each: phones show only the first card of a carousel, and many customers never swipe.
-    // In a long chat that would be too many messages for Meta.
-    const busy = (await aiMessagesLastHour(conversationId)) >= BUSY_CHAT;
-    const messages = busy ? [products] : products.map((product) => [product]);
-    for (const [i, cards] of messages.entries()) {
-      try {
-        const mid = await watched(conversationId, () => sendCards(connection, conversation.psid, cards));
-        await storeOutgoing({ conversationId, mid, from: "ai", products: cards });
-      } catch (error: any) {
-        if (!i) throw error;
-        // The customer has some to choose from, so the reply goes on.
-        console.error(`messenger: ${products.length - i} of ${products.length} cards not sent (${error?.name ?? "Error"})`);
-        break;
-      }
-    }
+    // Always one message: a row of separate cards looked like spam, and Meta paused the Page.
+    const mid = await watched(conversationId, () => sendCards(connection, conversation.psid, products));
+    await storeOutgoing({ conversationId, mid, from: "ai", products });
     pingInbox();
   },
   async sendPhotos(conversationId, photos) {
