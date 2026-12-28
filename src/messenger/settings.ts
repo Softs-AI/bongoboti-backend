@@ -77,7 +77,7 @@ export const saveConnection = async (
         updatedBy,
       },
       // A new Page or token starts clean. If the restriction still holds, the next message shows it.
-      ...(patch.pageId || pageToken ? { $unset: { restrictedSince: "", nextTryAt: "" } } : {}),
+      ...(patch.pageId || pageToken ? { $unset: { restrictedSince: "", nextTryAt: "", restrictedReason: "" } } : {}),
     },
     { upsert: true },
   );

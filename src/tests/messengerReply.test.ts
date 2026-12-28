@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FOREIGN_LETTERS, asksLikeForm, gaveSalam, isInternal, wantsSalam, withoutApu, withSalam, withoutSalamAnswer, lettersOf, promisesCall, runAgent, strangeCodes, openMessages } from "../messenger/agent";
+import { FOREIGN_LETTERS, asksLikeForm, gaveSalam, isInternal, isOutOfPlace, isRough, wantsSalam, withoutApu, withSalam, withoutSalamAnswer, lettersOf, promisesCall, runAgent, strangeCodes, openMessages } from "../messenger/agent";
 import { pickPhotos, readKnowledge } from "../messenger/knowledge";
 import { rescueTry } from "../messenger/store";
 import { MetaApiError, waitToldBy } from "../messenger/metaApi";
-import { isRestriction, nextTryAfter } from "../messenger/restriction";
+import { isRestriction, nextTryAfter, reasonOf } from "../messenger/restriction";
 import { answerConversation, HANDOVER_TEXT, HANDOVER_TEXT_LATIN, ReplyDeps } from "../messenger/replyJob";
 
 const job = { conversationId: "c", messageId: "m1" };
@@ -140,6 +140,12 @@ test("another refusal with the same code still goes to a person", async () => {
   const { deps, log } = setup({ sendText: async () => { throw new MetaApiError("outside of allowed window", 400, 10, 2018278); } });
   assert.equal(await answerConversation(job, deps), "handover");
   assert.deepEqual([log.handovers.length, log.saved], [1, ["m1"]]);
+});
+
+test("the reason for a pause carries Meta's words and codes", () => {
+  assert.equal(reasonOf(new MetaApiError("You are restricted.", 400, 10, 1893063)), "You are restricted. (code 10, 1893063)");
+  assert.equal(reasonOf(new MetaApiError("Too many", 400, 613)), "Too many (code 613)");
+  assert.equal(reasonOf(undefined), "Meta gave no reason");
 });
 
 test("the tries become rarer the longer a restriction lasts", () => {
@@ -337,14 +343,32 @@ test("only a salam gets the answer to a salam", async () => {
 
 test("a customer who asks for a salam is given one", async () => {
   const user = (content: string) => ({ role: "user" as const, content });
-  for (const wish of ["Salam de", "Amare salam de", "salam dilen na je", "salam den nai keno", "salam koi", "salam dite hoy janen na", "আমারে সালাম দে", "সালাম দিলেন না?", "say salam"]) assert.ok(wantsSalam([user(wish)]), wish);
-  for (const none of ["salam", "Assalamu alaikum, saree dekhan", "salam dilam", "slm apu", "সালাম আপু, শাড়ি দেখান", "salam nin", "Salam den mia dhaka".replace("den mia", "Denim")]) assert.ok(!wantsSalam([user(none)]), none);
+  for (const wish of ["Salam de", "Amare salam de", "salam dilen na je", "salam den nai keno", "salam koi", "salam dite hoy janen na", "আমারে সালাম দে", "সালাম দিলেন না?", "say salam", "Salam dee", "Galar pu salam dee", "ore sala ... salam des na k", "salam dey na keno", "ekta salam dao", "সালাম দেস না কেন"]) assert.ok(wantsSalam([user(wish)]), wish);
+  for (const none of ["salam", "Assalamu alaikum, saree dekhan", "salam dilam", "salam dei", "ami salam disi", "slm apu", "সালাম আপু, শাড়ি দেখান", "salam nin", "Salam den mia dhaka".replace("den mia", "Denim")]) assert.ok(!wantsSalam([user(none)]), none);
 
   const { client, seen } = clientOf({ content: "Walaikum assalam. Ji, bolun." });
   assert.equal((await runAgent({ ...base, client, history: [user("Amare salam de")] })).text, "Assalamu alaikum. Ji, bolun.");
   assert.match(seen[0].messages[0].content, /give THEM a salam/);
   assert.equal(withSalam("ওয়ালাইকুম আসসালাম।"), "আসসালামু আলাইকুম।");
   assert.equal(withSalam("Assalamu alaikum! Bhul hoye geche."), "Assalamu alaikum! Bhul hoye geche.");
+});
+
+test("a rude customer gets a calm answer, never small talk they did not ask for", async () => {
+  const user = (content: string) => ({ role: "user" as const, content });
+  for (const rude of ["Tor abba keda", "ore sala", "Salar pu", "Kutta", "শালা কথা বলস না কেন", "তোর আব্বা কে"]) assert.ok(isRough([user(rude)]), rude);
+  for (const fine of ["salam", "Salam dee", "halal naki?", "tor saree ta dekha", "salad", "শালীন শাড়ি আছে?", "abbar jonno"]) assert.ok(!isRough([user(fine)]), fine);
+  assert.ok(!isRough([user("sala"), { role: "assistant", content: "Ji, bolun." }, user("saree ache?")]));
+
+  assert.ok(isOutOfPlace([user("saree ache?")], "Ji bhalo, apni kemon achen?"));
+  assert.ok(isOutOfPlace([user("sala")], "Assalamu alaikum. Kemon achen?"));
+  assert.ok(!isOutOfPlace([user("kemon achen?")], "Ji bhalo, apni kemon achen?"));
+  assert.ok(!isOutOfPlace([user("Hi")], "Hi! Kemon achen?"));
+
+  const { client, seen } = clientOf({ content: "Ji bhalo, apni kemon achen?" }, { content: "Ji, bolun, ki bolte chaichen?" });
+  const reply = await runAgent({ ...base, client, history: [user("ore sala ... salam des na k"), user("tor abba keda")] });
+  assert.equal(reply.text, "Assalamu alaikum. Ji, bolun, ki bolte chaichen?");
+  assert.deepEqual(reply.trace?.corrected, ["out_of_place"]);
+  assert.match(seen[0].messages[0].content, /rude or mocking/);
 });
 
 test("nobody is called apu who did not use the word", () => {

@@ -16,13 +16,13 @@ import { noteDecision } from "./decisions";
 import { readAttachments } from "./files";
 import { memoryForAi, memoryForStaff } from "./memory";
 import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
-import { MetaApiError, sendCards, sendFile, sendOrderCard, sendTemplate, sendText, sendTyping, splitText } from "./metaApi";
+import { MetaApiError, cardMessages, sendCards, sendFile, sendOrderCard, sendTemplate, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_GIVE_UP_MS } from "./models";
 import { planCall, planCallback } from "../calls/plan";
 import { confirmInChat } from "../calls/queue";
 import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
-import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction } from "./restriction";
+import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction, reasonOf } from "./restriction";
 import { alertEmailsOr, loadConnection } from "./settings";
 import { aiMessagesLastHour, aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
 
@@ -31,8 +31,6 @@ const QUEUE = "messenger-replies";
 const WAIT_MS = 2500;
 /** Staff are not emailed about the same customer more often than this. */
 const ALERT_AGAIN_MS = 60 * 60 * 1000;
-/** From this many AI messages to a customer in an hour, several cards go out as one message. */
-const BUSY_CHAT = 12;
 /** Between customers after a restriction, so the first answers do not bring the next one. */
 const RELEASE_GAP_MS = 20 * 1000;
 
@@ -83,7 +81,8 @@ const watched = async (conversationId: string, send: () => Promise<string>): Pro
   try {
     mid = await send();
   } catch (error) {
-    if (isRestriction(error) && (await noteRestriction((error as MetaApiError).retryInMs))) {
+    if (isRestriction(error)) console.error(`messenger: Meta paused the Page: ${reasonOf(error)}`);
+    if (isRestriction(error) && (await noteRestriction(reasonOf(error), (error as MetaApiError).retryInMs))) {
       await notify(conversationId, "messenger_needs_human", "Meta has paused messages from your Page", "Customers get no replies for now. If it lasts, see Page Status on Facebook. The AI answers the waiting customers once Meta allows it.").catch(() => undefined);
       pingInbox();
     }
@@ -227,10 +226,7 @@ const deps: ReplyDeps = {
   sendText: (id, text) => sendAndStoreText(id, text, { from: "ai" }),
   async sendCards(conversationId, products) {
     const { connection, conversation } = await target(conversationId);
-    // One message each: phones show only the first card of a carousel, and many customers never swipe.
-    // In a long chat that would be too many messages for Meta.
-    const busy = (await aiMessagesLastHour(conversationId)) >= BUSY_CHAT;
-    const messages = busy ? [products] : products.map((product) => [product]);
+    const messages = cardMessages(products, await aiMessagesLastHour(conversationId));
     for (const [i, cards] of messages.entries()) {
       try {
         const mid = await watched(conversationId, () => sendCards(connection, conversation.psid, cards));

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "crypto";
 import { decryptSecret, encryptSecret } from "../messenger/secrets";
-import { buildCarousel, buildOrderCard, isValidSignature, splitText } from "../messenger/metaApi";
+import { buildCarousel, cardMessages, buildOrderCard, isValidSignature, splitText } from "../messenger/metaApi";
 import type { Card } from "../Utils/catalogueTools";
 
 const card = (i: number, name = `Product ${i}`): Card => ({
@@ -73,4 +73,10 @@ test("the order card keeps Meta's limits in both scripts", () => {
     assert.equal(element.image_url, "https://api.bongoboti.com/v1/messenger/card/1797245735099-order.jpg?v=3");
     assert.ok(element.buttons.length === 3 && element.buttons.every((b: any) => b.title.length <= 20));
   }
+});
+
+test("many cards are one message, so a customer does not get a burst", () => {
+  assert.deepEqual(cardMessages(["a", "b"], 0), [["a"], ["b"]]);
+  assert.deepEqual(cardMessages(["a", "b", "c"], 0), [["a", "b", "c"]]);
+  assert.deepEqual(cardMessages(["a", "b"], 12), [["a", "b"]]);
 });
