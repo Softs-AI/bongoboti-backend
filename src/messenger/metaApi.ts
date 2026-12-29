@@ -168,18 +168,6 @@ export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl
   },
 });
 
-/** From this many messages of ours in an hour, cards share one message. */
-const BUSY_CHAT = 12;
-/** More cards than this share one message. */
-const SEPARATE_CARDS = 2;
-
-/**
- * One or two cards go out as a message each: phones show only the first card of
- * a carousel, and many customers never swipe. More would be a burst of messages
- * to one customer, and Meta limits those.
- */
-export const cardMessages = <T>(products: T[], sentLastHour: number): T[][] =>
-  products.length > SEPARATE_CARDS || sentLastHour >= BUSY_CHAT ? [products] : products.map((product) => [product]);
 
 /** `byPerson`: a member of staff sends it later than 24 hours. Meta allows this tag for nothing else. */
 const messageKind = (byPerson: boolean) =>

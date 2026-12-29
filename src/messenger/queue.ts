@@ -16,7 +16,7 @@ import { noteDecision } from "./decisions";
 import { readAttachments } from "./files";
 import { memoryForAi, memoryForStaff } from "./memory";
 import { detailsWithKnowledge, loadPhoto, Photo, pickPhotos } from "./knowledge";
-import { MetaApiError, cardMessages, sendCards, sendFile, sendOrderCard, sendTemplate, sendText, sendTyping, splitText } from "./metaApi";
+import { MetaApiError, sendCards, sendFile, sendOrderCard, sendTemplate, sendText, sendTyping, splitText } from "./metaApi";
 import { FAST_MODELS, REPLY_GIVE_UP_MS } from "./models";
 import { planCall, planCallback } from "../calls/plan";
 import { confirmInChat } from "../calls/queue";
@@ -24,7 +24,7 @@ import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDra
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
 import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction, reasonOf } from "./restriction";
 import { alertEmailsOr, loadConnection } from "./settings";
-import { aiMessagesLastHour, aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
+import { aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
 
 const QUEUE = "messenger-replies";
 /** Customers often send one thought as several messages. */
@@ -226,18 +226,9 @@ const deps: ReplyDeps = {
   sendText: (id, text) => sendAndStoreText(id, text, { from: "ai" }),
   async sendCards(conversationId, products) {
     const { connection, conversation } = await target(conversationId);
-    const messages = cardMessages(products, await aiMessagesLastHour(conversationId));
-    for (const [i, cards] of messages.entries()) {
-      try {
-        const mid = await watched(conversationId, () => sendCards(connection, conversation.psid, cards));
-        await storeOutgoing({ conversationId, mid, from: "ai", products: cards });
-      } catch (error: any) {
-        if (!i) throw error;
-        // The customer has some to choose from, so the reply goes on.
-        console.error(`messenger: ${products.length - i} of ${products.length} cards not sent (${error?.name ?? "Error"})`);
-        break;
-      }
-    }
+    // Always one message: a row of separate cards looked like spam, and Meta paused the Page.
+    const mid = await watched(conversationId, () => sendCards(connection, conversation.psid, products));
+    await storeOutgoing({ conversationId, mid, from: "ai", products });
     pingInbox();
   },
   async sendPhotos(conversationId, photos) {

@@ -6,7 +6,7 @@ import type { OrderCard } from "./metaApi";
 import { isRestriction } from "./restriction";
 
 /** Against somebody playing with the AI, and Meta taking the Page for a spammer. A long real chat stays below it. */
-const MAX_REPLIES_PER_HOUR = 30;
+const MAX_REPLIES_PER_HOUR = 20;
 export const HANDOVER_TEXT = "আপনার কথা আমাদের টিমকে জানিয়েছি। আমাদের একজন প্রতিনিধি সরাসরি আপনাকে কল করবেন। মোবাইল নম্বরটা আগে না দিয়ে থাকলে এখানে লিখে দিন।";
 export const HANDOVER_TEXT_LATIN = "Apnar kotha amader team ke janiyechi. Amader ekjon protinidhi shorashori apnake call korben. Mobile number ta age na diye thakle ekhane likhe din.";
 

@@ -188,10 +188,6 @@ export const aiRepliesLastHour = (conversationId: string) =>
     sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
   });
 
-/** Everything the AI sent, each card too. */
-export const aiMessagesLastHour = (conversationId: string) =>
-  MessengerMessage.countDocuments({ conversationId, from: "ai", sentAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) } });
-
 const MAX_QUOTE = 160;
 
 /** What the inbox shows of the message that another one answers. */

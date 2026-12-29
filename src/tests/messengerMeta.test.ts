@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "crypto";
 import { decryptSecret, encryptSecret } from "../messenger/secrets";
-import { buildCarousel, cardMessages, buildOrderCard, isValidSignature, splitText } from "../messenger/metaApi";
+import { buildCarousel, buildOrderCard, isValidSignature, splitText } from "../messenger/metaApi";
 import type { Card } from "../Utils/catalogueTools";
 
 const card = (i: number, name = `Product ${i}`): Card => ({
@@ -75,8 +75,3 @@ test("the order card keeps Meta's limits in both scripts", () => {
   }
 });
 
-test("many cards are one message, so a customer does not get a burst", () => {
-  assert.deepEqual(cardMessages(["a", "b"], 0), [["a"], ["b"]]);
-  assert.deepEqual(cardMessages(["a", "b", "c"], 0), [["a", "b", "c"]]);
-  assert.deepEqual(cardMessages(["a", "b"], 12), [["a", "b"]]);
-});
