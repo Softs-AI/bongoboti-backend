@@ -30,9 +30,9 @@ The person who gets a customer hears of it in the notifications, which only supe
 
 The list shows how the newest order of each customer stands, a half done order, and "About to order" (the AI reads it in a chat of the last 7 days, with no open order). The filter has the same. The name or the bag icon opens all their orders, also those with the same mobile number that were not made in the chat.
 
-## Advance AI, Messenger AI and customers
+## Dalal Chat, Messenger AI and customers
 
-- Advance AI answers about stock (`stock_alerts`) and the team, the AI and open cases (`messenger_team_report`). Both only read.
+- Dalal Chat answers about stock (`stock_alerts`) and the team, the AI and open cases (`messenger_team_report`). Both only read.
 - The Messenger AI has `similar_products`: in stock, most alike by attributes, category and price.
 - The customer page shows what Messenger knows: notes, mood, rating and cases. It is linked through orders made in Messenger.
 
