@@ -98,3 +98,38 @@ export const saveMonthlyBudget = async (usd: number | null) => {
     { upsert: Boolean(usd), timestamps: false },
   );
 };
+
+/** Soft AI's saved key, and its model while Dalal Chat runs on it. */
+export const loadSoftAi = async (): Promise<{ apiKey: string; model?: string } | null> => {
+  const saved = await AssistantSettings.findOne({ server: serverId() }).lean();
+  return saved?.softEncryptedKey ? { apiKey: decrypt(saved.softEncryptedKey), model: saved.softModel } : null;
+};
+
+/** What the Integration page may know. Never the key itself. */
+export const softAiStatus = async () => {
+  const saved = await AssistantSettings.findOne({ server: serverId() }).select("softKeyEnding softModel").lean();
+  return { softKeyEnding: saved?.softKeyEnding, softModel: saved?.softModel };
+};
+
+/** Moves Dalal Chat to this Soft AI model; without a key the saved one stays. */
+export const saveSoftAi = async (model: string, apiKey?: string) => {
+  await AssistantSettings.updateOne(
+    { server: serverId() },
+    {
+      $set: {
+        softModel: model,
+        ...(apiKey ? { softEncryptedKey: encrypt(apiKey), softKeyEnding: apiKey.slice(-4) } : {}),
+      },
+    },
+    { upsert: true, timestamps: false },
+  );
+};
+
+/** Back to Gemini. The key stays unless `forgetKey`. */
+export const leaveSoftAi = async (forgetKey = false) => {
+  await AssistantSettings.updateOne(
+    { server: serverId() },
+    { $unset: { softModel: 1, ...(forgetKey ? { softEncryptedKey: 1, softKeyEnding: 1 } : {}) } },
+    { timestamps: false },
+  );
+};

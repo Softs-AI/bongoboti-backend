@@ -12,6 +12,11 @@ export interface AssistantSettingsDocument extends Document {
   keyEnding?: string;
   /** The chosen model; without one each message gets the model that suits it. */
   model?: string;
+  /** The key for our own hosted models, encrypted like Gemini's. */
+  softEncryptedKey?: string;
+  softKeyEnding?: string;
+  /** Set while Dalal Chat runs on Soft AI instead of Gemini. */
+  softModel?: string;
   /** What the shop wants to spend a month at most. Only shown and warned about. */
   monthlyBudgetUsd?: number;
   updatedBy?: Types.ObjectId;
@@ -25,6 +30,9 @@ const AssistantSettingsSchema = new Schema<AssistantSettingsDocument>(
     encryptedKey: { type: String },
     keyEnding: { type: String },
     model: { type: String },
+    softEncryptedKey: { type: String },
+    softKeyEnding: { type: String },
+    softModel: { type: String },
     monthlyBudgetUsd: { type: Number },
     updatedBy: { type: Schema.Types.ObjectId, ref: "Users" },
   },

@@ -40,3 +40,5 @@ export const POS_API_KEY = process.env.POS_API_KEY!;
 // Dalal Chat (the agent in the admin panel). Server-side only.
 export const GEMINI_API_KEY = (process.env.GEMINI_API_KEY ?? "").trim();
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL ?? "").trim() || "gemini-3.8-flash";
+/** Our own Soft Coder gateway: a tunnel to the office Mac, so Soft AI answers only while that is on. */
+export const SOFT_AI_BASE_URL = "https://vugijugi.softs.ai/v1";

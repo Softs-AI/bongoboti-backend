@@ -28,7 +28,8 @@ import {
 } from "../assistant/privacy";
 import { AUTO_MODEL, autoPlan } from "../assistant/autoModel";
 import { getGeminiClient } from "../assistant/geminiClient";
-import { loadGeminiModel } from "../assistant/geminiKey";
+import { loadGeminiModel, loadSoftAi } from "../assistant/geminiKey";
+import { createSoftAiClient } from "../assistant/softAiClient";
 import { loadShopOverview } from "../assistant/overview";
 import { buildPersonalBrief, cleanPreferences } from "../assistant/personal";
 import { permissionsForRole } from "../assistant/permissions";
@@ -314,16 +315,19 @@ export const chatWithAssistant: RequestHandler = async (req, res) => {
     const parsed = parseChatBody(req.body);
     if (!parsed.ok) return fail(res, HttpStatusCode.BadRequest, parsed.message);
 
-    const model = await loadGeminiModel();
-    const client = await getGeminiClient(
-      id.userId,
-      model === AUTO_MODEL ? { plan: autoPlan(parsed.text, parsed.imageKeys.length) } : {},
-    );
+    const soft = await loadSoftAi();
+    const model = soft?.model ?? (await loadGeminiModel());
+    const client = soft?.model
+      ? createSoftAiClient(soft.apiKey, id.userId)
+      : await getGeminiClient(
+          id.userId,
+          model === AUTO_MODEL ? { plan: autoPlan(parsed.text, parsed.imageKeys.length) } : {},
+        );
     if (!client) {
       return fail(
         res,
         HttpStatusCode.ServiceUnavailable,
-        "Dalal Chat has no Gemini API key yet. A super admin can add it on the Integration page.",
+        "Dalal Chat has no API key yet. A super admin can add it on the Integration page.",
       );
     }
 

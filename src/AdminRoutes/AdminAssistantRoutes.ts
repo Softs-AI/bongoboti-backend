@@ -17,6 +17,9 @@ import {
   saveAssistantSettings,
   setAssistantBudget,
   testAssistantConnection,
+  chooseSoftAi,
+  listSoftAiModels,
+  removeSoftAi,
 } from "../AdminControllers/AssistantSettingsController";
 import {
   forgetAssistantMemory,
@@ -41,6 +44,9 @@ router.get("/settings", TokenVerify, AdminVerify, getAssistantSettings);
 router.put("/settings", TokenVerify, AdminVerify, saveAssistantSettings);
 router.get("/settings/models", TokenVerify, AdminVerify, listAssistantModels);
 router.put("/settings/model", TokenVerify, AdminVerify, chooseAssistantModel);
+router.post("/settings/soft/models", TokenVerify, AdminVerify, listSoftAiModels);
+router.put("/settings/soft", TokenVerify, AdminVerify, chooseSoftAi);
+router.delete("/settings/soft", TokenVerify, AdminVerify, removeSoftAi);
 router.post("/settings/test", TokenVerify, AdminVerify, testAssistantConnection);
 router.put("/settings/budget", TokenVerify, AdminVerify, setAssistantBudget);
 router.get("/personal", TokenVerify, AdminVerify, getAssistantPersonal);
