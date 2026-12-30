@@ -126,7 +126,7 @@ export const gaveSalam = (history: { role: string; content: string }[]): boolean
     .some((m) => SALAM.test(m.content.replace(/\[[^\]]*\]/g, "").replace(SALAM_ANSWER, "")));
 
 /** "Salam de", "salam dilen na je": they want to be given one. Not "salam dilam", which gives it. */
-const SALAM_WISH = /(?<![a-z])sala+m\s*(?:ta\s*)?(?:de|den|dao|dis|dibi|diben|diba|dio|diyo|diyen|bol|bolo|bolen|koi|kothay|kalam|nai|di(?:len|li|la|ben|bi|ba)\s*na|(?:den|dis|dao|dei?s)\s*(?:nai|ni)|dite\s+[a-z\s]{0,20}(?:hoy|paren|paros|janen|janos))(?![a-z])|(?:say|give)\s+(?:me\s+)?(?:a\s+)?sala+m|সালাম\s*(?:টা\s*)?(?:দে|দেন|দিন|দাও|দিস|দিবি|দিবেন|দিও|দিয়েন|বল|বলো|বলেন|কই|কোথায়|কালাম|নাই|নেই|(?:দিলেন|দিলি|দিলা|দিলে|দেন|দিস|দাও)\s*(?:না|নাই|নি))(?![\u0980-\u09ff])/i;
+const SALAM_WISH = /(?<![a-z])sala+m\s*(?:(?:ta|ekta|to)\s*)?(?:de+|de+n|de+s|dao+|daw|dew|di+s|dibi|diben|diba|dio|diyo|diyen|bol|bolo|bolen|koi|kothay|kalam|nai|di(?:len|li|la|ben|bi|ba)\s*na|(?:de+n|di+s|disos|dao|de+[iy]?s?)\s*(?:na|nai|ni)|dite\s+[a-z\s]{0,20}(?:hoy|paren|paros|janen|janos))(?![a-z])|(?:say|give)\s+(?:me\s+)?(?:a\s+)?sala+m|সালাম\s*(?:(?:টা|একটা|তো)\s*)?(?:দে|দেস|দেন|দিন|দাও|দিস|দিবি|দিবেন|দিও|দিয়েন|বল|বলো|বলেন|কই|কোথায়|কালাম|নাই|নেই|(?:দিলেন|দিলি|দিলা|দিলে|দেন|দেস|দিস|দাও)\s*(?:না|নাই|নি))(?![\u0980-\u09ff])/i;
 
 /** Whether the customer asks since our last reply to be greeted with a salam. */
 export const wantsSalam = (history: { role: string; content: string }[]): boolean =>
@@ -170,7 +170,25 @@ const nowInDhaka = () =>
   `Now it is ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Dhaka", dateStyle: "short", timeStyle: "short" })}, ${new Date().toLocaleString("en-US", { timeZone: "Asia/Dhaka", weekday: "long" })}, in Bangladesh.`;
 
 const NO_SALAM = 'The customer did not give a salam in this message. Do not write "Walaikum assalam": it only answers a salam.';
-const GIVE_SALAM = 'The customer tells you to give THEM a salam. They did not give one, so "Walaikum assalam" is wrong. Begin with "Assalamu alaikum" in their script. If they had to ask twice, add lightly that it was your slip, never theirs, such as "Bhul hoye geche, agei bola uchit chilo." Then at most "Kemon achen?", and no question about what they want to see.';
+const GIVE_SALAM = 'The customer tells you to give THEM a salam. They did not give one, so "Walaikum assalam" is wrong. Begin with "Assalamu alaikum" in their script. If they had to ask twice, add lightly that it was your slip, never theirs, such as "Bhul hoye geche, agei bola uchit chilo." Then only let them speak, such as "Ji, bolun, ki bolte chaichen?". Do not ask how they are, or what they want to see.';
+const ROUGH =
+  /(?<![a-z])(?:s+h?ala+r?|hala+r?|kutta+r?|harami|haramjada|chomu|bokachoda|baler|khanki|magi|fuck(?:ing|er)?|(?:tor|tr)\s+(?:abba|bap|baap|baba))(?![a-z])|(?<![\u0980-\u09ff])(?:শালা|শালার|হালা|হালার|কুত্তা|কুত্তার|হারামি|হারামজাদা|বোকাচোদা|বালের|তোর\s+(?:আব্বা|বাপ|বাবা))(?![\u0980-\u09ff])/i;
+
+const newMessages = (history: { role: string; content: string }[]) =>
+  history.slice(history.map((m) => m.role).lastIndexOf("assistant") + 1).map((m) => m.content.replace(/\[[^\]]*\]/g, "").normalize("NFC"));
+
+/** Whether the customer swears or mocks since our last reply. */
+export const isRough = (history: { role: string; content: string }[]): boolean => newMessages(history).some((text) => ROUGH.test(text));
+
+const ASKS_HOW_WE_ARE = /(?<![a-z])(?:kemon|kmn|kemn)(?![a-z])|how\s*(?:are|r)\s*(?:you|u)|ki\s*(?:khobor|obostha)|[bv]h?alo\s*a(?:ch|s)|কেমন|খবর|অবস্থা|ভালো\s*আ/i;
+const SAYS_FINE = /(?:^|[.!।]\s*)(?:(?:ji|জি)[\s,]*)?(?:(?:alhamdulillah|আলহামদুলিল্লাহ)[\s,]*)?(?:(?:ami|আমি)\s+)?(?:[bv]h?alo|ভালো)(?:\s*(?:achi|asi|আছি))?[\s,.!।]+(?:apni|আপনি)\s+(?:kemon|কেমন)/i;
+const ASKS_HOW_THEY_ARE = /kemon\s+a(?:ch|s)en|কেমন\s+আছেন/i;
+
+/** "Ji bhalo, apni kemon achen?" to somebody who never asked, or any "how are you" to somebody who swears. */
+export const isOutOfPlace = (history: { role: string; content: string }[], text: string): boolean =>
+  !newMessages(history).some((m) => ASKS_HOW_WE_ARE.test(m)) && (SAYS_FINE.test(text) || (isRough(history) && ASKS_HOW_THEY_ARE.test(text)));
+
+const STAY_CALM = 'The customer is rude or mocking in their latest messages. Do not answer the insult, make a joke of it, scold, thank them, ask how they are, or ask what they want to see. If there is a real question, wish or complaint in it, deal with that. Otherwise write one short, calm and polite sentence that lets them say what they want, such as "Ji, bolun, ki bolte chaichen?", in words you have not used in this chat yet.';
 const NO_APU = 'You cannot see whether the customer is a woman or a man. Write "apu" or "bhaiya" to them only if they called themselves that in this chat; when they call you "apu" or "vai", that is about you.';
 
 const promptFor = ({ shopFacts, catalogue, orderState, askedTeam, memory }: Knowledge) => `You are the sales assistant of Bongoboti (bongoboti.com), an online shop in Bangladesh. You answer customers in Facebook Messenger and help them order. Prices are in Bangladeshi Taka; write them as ৳1,300.
@@ -180,9 +198,9 @@ How to write:
 - Text the way a friendly young shop assistant in Dhaka texts a customer: plain spoken words, one to three short sentences, about as long as the customer's own message. Always "apni", also when the customer says "tui" or "tumi". No Markdown, no headings, no tables, no lists. Ask one thing at a time, and do not ask again what was already answered.
 - React to what they just said, as in a conversation, before you go on. Greet the way they greeted: "hello" or "hi" gets a hello back, and only a real salam ("assalamu alaikum", "slm") gets "Walaikum assalam", in their script. When the greeting comes with a question, one word of greeting is enough; then answer the question. Do not greet again in a chat that is going on, and do not start one reply after another with praise or thanks. Use their name now and then once you know it, with "apu" or "bhaiya" only if they used such a word about themselves.
 - When they tell you to do or say something in the chat ("salam de", "apni kore bol", "sundor kore bol", "age jiges kor"), simply do it in this reply, as a person would, instead of answering with "how can I help". When they write the same thing again, your last reply missed the point: read it again, say in a word that you had misunderstood, and give what they meant.
-- When they tease, test you or talk roughly ("tui", "sala"), stay relaxed and warm, with a little humour where it fits. No stiff apology each time, and no jump back to selling.
+- When they tease or test you, or say "tui", stay relaxed and warm, with a little humour where it fits. When they insult you ("sala", "tor abba ke"), stay calm and polite, without a joke. No stiff apology each time, and no jump back to selling.
 - When they say what they do not want, or change their mind ("saree r dekhabi na", "jama dekha"), take it at once: say yes to it, look up what they want instead, and if the shop does not have it, say so plainly.
-- Small talk gets a small, human answer first: "kemon achen?" gets "Ji bhalo, apni kemon achen?" and no sales question in the same reply.
+- Small talk gets a small, human answer first: "kemon achen?" gets "Ji bhalo, apni kemon achen?" and no sales question in the same reply. Write that only to somebody who asked how you are.
 - When they close or pause the chat ("ok thanks", "dekhi", "pore janabo"), let them go kindly in a few words, without a question and without offering anything.
 - Never ask "what kind of saree or clothes are you looking for" in any wording: it sounds like a form. Ask about the person instead, such as "Nijer jonno, naki karo gift?" or "Kothay porben?". If they did not answer a question, do not ask it again in other words.
 - No brochure or translated wording such as "amader collection-er shobcheye shundor", "apnar pochondo hote pare", "ekdom elegant lagbe" or "Welcome to Bongoboti". Say something concrete instead: the fabric, the colour, the occasion, the price. At most one emoji, and mostly none.
@@ -371,7 +389,7 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
   const orderNumbers = [...args.orderNumbers];
   const askedSalam = wantsSalam(history);
   const salam = gaveSalam(history);
-  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), askedSalam ? GIVE_SALAM : salam ? "" : NO_SALAM, NO_APU, nowInDhaka()].filter(Boolean).join("\n\n") }, ...history];
+  const messages: any[] = [{ role: "system", content: [promptFor(args), openMessages(history), lettersOf(history), askedSalam ? GIVE_SALAM : salam ? "" : NO_SALAM, isRough(history) ? STAY_CALM : "", NO_APU, nowInDhaka()].filter(Boolean).join("\n\n") }, ...history];
   const cards = new Map<string, Card>();
   const photos = new Map<string, Photo>();
 
@@ -435,6 +453,7 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
   let told = Boolean(args.askedTeam);
   let toldAgain = false;
   let formChecked = false;
+  let placeChecked = false;
   let planned = false;
   let toldNow = false;
   let askedToPlan = 0;
@@ -498,6 +517,12 @@ const answerWith = async (args: AgentArgs, trace: Trace): Promise<AgentReply> =>
         repeatChecked = true;
         trace.corrected.push("repeat");
         messages.push({ role: "assistant", content: text }, { role: "user", content: `[This was not sent: you wrote nearly the same before: ${JSON.stringify(again.slice(0, 300))}. Look at what the customer wrote last. If they ask again, the answer did not help: say it another way, shorter and more concrete, or ask what is unclear. Otherwise go on from there.]` });
+        continue;
+      }
+      if (isOutOfPlace(history, text) && !placeChecked && round < MAX_ROUNDS - 1) {
+        placeChecked = true;
+        trace.corrected.push("out_of_place");
+        messages.push({ role: "assistant", content: text }, { role: "user", content: "[This was not sent: the customer did not ask how you are, so it does not answer them. Read their latest messages again and react to those, without asking how they are.]" });
         continue;
       }
       if (asksLikeForm(text) && !formChecked && round < MAX_ROUNDS - 1) {

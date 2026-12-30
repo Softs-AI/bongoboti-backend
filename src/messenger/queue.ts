@@ -22,7 +22,7 @@ import { planCall, planCallback } from "../calls/plan";
 import { confirmInChat } from "../calls/queue";
 import { draftSessionId, orderStateFor, quoteOrder, saveDraft } from "./orderDraft";
 import { answerConversation, ReplyDeps, ReplyJob } from "./replyJob";
-import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction } from "./restriction";
+import { claimTry, endRestriction, isRestriction, loadRestriction, noteRestriction, reasonOf } from "./restriction";
 import { alertEmailsOr, loadConnection } from "./settings";
 import { aiRepliesLastHour, claimSending, forgottenConversations, historyFor, markAnswered, shownBefore, storeOutgoing, unansweredMessages, waitingConversations } from "./store";
 
@@ -81,7 +81,8 @@ const watched = async (conversationId: string, send: () => Promise<string>): Pro
   try {
     mid = await send();
   } catch (error) {
-    if (isRestriction(error) && (await noteRestriction((error as MetaApiError).retryInMs))) {
+    if (isRestriction(error)) console.error(`messenger: Meta paused the Page: ${reasonOf(error)}`);
+    if (isRestriction(error) && (await noteRestriction(reasonOf(error), (error as MetaApiError).retryInMs))) {
       await notify(conversationId, "messenger_needs_human", "Meta has paused messages from your Page", "Customers get no replies for now. If it lasts, see Page Status on Facebook. The AI answers the waiting customers once Meta allows it.").catch(() => undefined);
       pingInbox();
     }

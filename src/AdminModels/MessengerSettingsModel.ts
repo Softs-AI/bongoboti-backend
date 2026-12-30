@@ -21,6 +21,8 @@ export interface MessengerSettingsDocument extends Document {
   /** Set while Meta does not let the Page write; see src/messenger/restriction.ts. */
   restrictedSince?: Date;
   nextTryAt?: Date;
+  /** Meta's own words and code for it. */
+  restrictedReason?: string;
   /** Customers hear of every step of their order since then; without it they do not. */
   orderUpdatesSince?: Date | null;
   /** Names of the messages Meta approves for sending after 24 hours. */
@@ -43,6 +45,7 @@ const MessengerSettingsSchema = new Schema<MessengerSettingsDocument>(
     alertEmails: { type: [String], default: [] },
     restrictedSince: { type: Date },
     nextTryAt: { type: Date },
+    restrictedReason: { type: String },
     orderUpdatesSince: { type: Date },
     orderTemplates: { type: [String], default: [] },
     updatedBy: { type: Schema.Types.ObjectId, ref: "Users" },

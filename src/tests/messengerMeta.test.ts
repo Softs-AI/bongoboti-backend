@@ -74,3 +74,4 @@ test("the order card keeps Meta's limits in both scripts", () => {
     assert.ok(element.buttons.length === 3 && element.buttons.every((b: any) => b.title.length <= 20));
   }
 });
+

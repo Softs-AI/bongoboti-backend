@@ -168,6 +168,7 @@ export const buildCarousel = (cards: Card[], storefrontUrl: string, imageBaseUrl
   },
 });
 
+
 /** `byPerson`: a member of staff sends it later than 24 hours. Meta allows this tag for nothing else. */
 const messageKind = (byPerson: boolean) =>
   byPerson ? { messaging_type: "MESSAGE_TAG", tag: "HUMAN_AGENT" } : { messaging_type: "RESPONSE" };

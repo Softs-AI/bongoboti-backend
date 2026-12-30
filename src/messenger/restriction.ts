@@ -23,12 +23,14 @@ const ONLY = { key: "page" };
 export interface Restriction {
   since: Date;
   nextTryAt: Date;
+  /** Missing when it began before reasons were kept. */
+  reason?: string;
 }
 
 /** Null while Meta lets the Page write. */
 export const loadRestriction = async (): Promise<Restriction | null> => {
-  const saved = await MessengerSettings.findOne(ONLY).select("restrictedSince nextTryAt").lean();
-  return saved?.restrictedSince ? { since: saved.restrictedSince, nextTryAt: saved.nextTryAt ?? saved.restrictedSince } : null;
+  const saved = await MessengerSettings.findOne(ONLY).select("restrictedSince nextTryAt restrictedReason").lean();
+  return saved?.restrictedSince ? { since: saved.restrictedSince, nextTryAt: saved.nextTryAt ?? saved.restrictedSince, reason: saved.restrictedReason } : null;
 };
 
 /** True when a reply may go out: always without a restriction, else for the one that gets this turn to try. */
@@ -42,14 +44,20 @@ export const claimTry = async (now = Date.now()): Promise<boolean> => {
   return modifiedCount > 0;
 };
 
+/** Meta's words with its code, as in "… (code 10, 1893063)". */
+export const reasonOf = (error: any): string => {
+  const codes = [error?.code, error?.subcode].filter(Boolean).join(", ");
+  return `${error?.message ?? "Meta gave no reason"}${codes ? ` (code ${codes})` : ""}`;
+};
+
 /** `told`: how long it lasts, if Meta said so. Returns true when this is news. */
-export const noteRestriction = async (told?: number, now = Date.now()): Promise<boolean> => {
+export const noteRestriction = async (reason: string, told?: number, now = Date.now()): Promise<boolean> => {
   const { modifiedCount } = await MessengerSettings.updateOne(
     { ...ONLY, restrictedSince: null },
-    { $set: { restrictedSince: new Date(now), nextTryAt: nextTryAfter(now, now, told) } },
+    { $set: { restrictedSince: new Date(now), nextTryAt: nextTryAfter(now, now, told), restrictedReason: reason } },
   );
-  if (!modifiedCount && told) {
-    await MessengerSettings.updateOne({ ...ONLY, restrictedSince: { $ne: null } }, { $set: { nextTryAt: nextTryAfter(now, now, told) } });
+  if (!modifiedCount) {
+    await MessengerSettings.updateOne({ ...ONLY, restrictedSince: { $ne: null } }, { $set: { restrictedReason: reason, ...(told ? { nextTryAt: nextTryAfter(now, now, told) } : {}) } });
   }
   return modifiedCount > 0;
 };
@@ -58,7 +66,7 @@ export const noteRestriction = async (told?: number, now = Date.now()): Promise<
 export const endRestriction = async (): Promise<boolean> => {
   const { modifiedCount } = await MessengerSettings.updateOne(
     { ...ONLY, restrictedSince: { $ne: null } },
-    { $unset: { restrictedSince: "", nextTryAt: "" } },
+    { $unset: { restrictedSince: "", nextTryAt: "", restrictedReason: "" } },
   );
   return modifiedCount > 0;
 };
