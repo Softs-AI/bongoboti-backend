@@ -4,7 +4,7 @@
  * The first that answers is used (see modelRace.ts).
  */
 
-/** Advance AI, after the model chosen in its settings. It reads figures, so the cleverer quick one goes first. */
+/** Dalal Chat, after the model chosen in its settings. It reads figures, so the cleverer quick one goes first. */
 export const DALAL_BACKUPS = [
   "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",

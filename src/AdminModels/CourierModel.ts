@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 
 /**
  * One saved courier account. Credentials live here (set from the admin panel's
- * Couriers page), not in environment variables, so a shop can hold several
+ * Integration page), not in environment variables, so a shop can hold several
  * accounts, switch between them per order, and rotate keys without a redeploy.
  *
  * Which fields each courier uses:

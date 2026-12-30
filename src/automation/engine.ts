@@ -107,7 +107,7 @@ const act = async (rule: AutomationRuleDocument, run: AutomationRunDocument, now
 
   const phone = normaliseBdPhone(subject.phone);
   if (!phone) return { did: "skip", note: "There is no valid phone number." };
-  if (!isSmsConfigured()) return { did: "fail", note: "SMS is not set up on the server." };
+  if (!(await isSmsConfigured())) return { did: "fail", note: "SMS is not set up on the Integration page." };
   const stop = await mayWrite(rule, run, phone, phone, now);
   if (stop) return stop;
   await AutomationRun.updateOne({ _id: run._id }, { $set: { customer: phone } });

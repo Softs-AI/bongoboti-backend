@@ -79,8 +79,8 @@ const MAX_RESULT_CHARS = 20000;
 // already run this turn, a plain "try again" would make the merchant re-send
 // and the model could repeat the write, so those paths say to check first.
 const REPLY_BAD_SETUP =
-  "Gemini refused the request. A super admin should check the API key and the model in Advance AI settings.\n" +
-  "Gemini অনুরোধটি নেয়নি। সুপার অ্যাডমিন Advance AI-এর সেটিংসে API key ও মডেল ঠিক আছে কি না দেখে নিন।";
+  "Gemini refused the request. A super admin should check the API key and the model on the Integration page.\n" +
+  "Gemini অনুরোধটি নেয়নি। সুপার অ্যাডমিন Integration পেজে API key ও মডেল ঠিক আছে কি না দেখে নিন।";
 const REPLY_QUOTA =
   "The Gemini usage limit is reached. Wait a minute and try again; if it continues, check the quota or billing of the key.\n" +
   "Gemini-র ব্যবহারের সীমা শেষ। এক মিনিট পরে চেষ্টা করুন; তাতেও না হলে কী-টির কোটা বা বিলিং দেখুন।";

@@ -1,12 +1,8 @@
 import axios from "axios";
-import {
-  SMS_PANEL_API_KEY,
-  SMS_PANEL_API_SECRET,
-  SMS_PANEL_SENDER_ID,
-} from "../Config";
 import SmsHistory from "../AdminModels/SmsModel";
 import { convertBanglaToEnglishNumber, isBengaliText } from "./isBanglaText";
 import Users from "../Models/UserModels";
+import { loadSmsAccount } from "./smsSettings";
 
 interface MessageData {
   phoneNumber: string;
@@ -32,13 +28,12 @@ export const readGatewayStatus = (response: any): string | undefined => {
   }
 };
 
-export const isSmsConfigured = () =>
-  Boolean(SMS_PANEL_API_KEY && SMS_PANEL_API_SECRET && SMS_PANEL_SENDER_ID);
+export const isSmsConfigured = async () => Boolean(await loadSmsAccount());
 
 /** Why a send failed, in words an admin can act on. Undefined when it worked. */
-export const describeSmsFailure = (response: any): string | undefined => {
-  if (!isSmsConfigured()) {
-    return "SMS is not set up on the server. Add SMS_PANEL_API_KEY, SMS_PANEL_API_SECRET and SMS_PANEL_SENDER_ID.";
+export const describeSmsFailure = async (response: any): Promise<string | undefined> => {
+  if (!(await isSmsConfigured())) {
+    return "SMS is not set up. A super admin can set it up on the Integration page.";
   }
   const status = readGatewayStatus(response);
   if (status === "0") return undefined;
@@ -53,8 +48,9 @@ export const SendMessageToSingleNumber = async ({
   isPromotional = false,
   historyMessage,
 }: MessageData) => {
-  if (!isSmsConfigured()) {
-    console.warn("SMS not sent: SMS_PANEL_* env values are missing");
+  const account = await loadSmsAccount();
+  if (!account) {
+    console.warn("SMS not sent: SMS is not set up");
     return undefined;
   }
 
@@ -66,9 +62,9 @@ export const SendMessageToSingleNumber = async ({
   try {
     const response = await axios.get("https://smpp.revesms.com:7790/sendtext", {
       params: {
-        apikey: SMS_PANEL_API_KEY,
-        secretkey: SMS_PANEL_API_SECRET,
-        callerID: SMS_PANEL_SENDER_ID,
+        apikey: account.apiKey,
+        secretkey: account.apiSecret,
+        callerID: account.senderId,
         toUser: convertedNumber,
         messageContent: message,
       },
@@ -93,7 +89,8 @@ export const SendMessageToSingleNumber = async ({
       );
     }
     return response.data;
-  } catch (error) {
-    console.log(error);
+  } catch (error: any) {
+    // The whole error holds the request, with the key and secret in its address.
+    console.error(`SMS not sent (${error?.code ?? error?.name ?? "Error"})`);
   }
 };

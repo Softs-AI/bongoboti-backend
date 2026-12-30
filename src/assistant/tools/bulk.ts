@@ -319,7 +319,7 @@ export const bulkTools = [
           // The reason is for staff. The order has changed whether or not it is saved.
           await ctx.api
             .patch(`/orders/add/note/${order.orderId}`, {
-              note: { name: ctx.userName || "Advance AI", message: `${args.status}: ${args.reason}` },
+              note: { name: ctx.userName || "Dalal Chat", message: `${args.status}: ${args.reason}` },
             })
             .catch(() => undefined);
         }

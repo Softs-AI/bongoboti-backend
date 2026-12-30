@@ -4,7 +4,7 @@ import { GEMINI_API_KEY } from "../Config";
 import { AUTO_MODEL } from "./autoModel";
 
 /**
- * Where Advance AI's Gemini key comes from: the one saved on the Advance AI
+ * Where Dalal Chat's Gemini key comes from: the one saved on the Integration
  * page, else GEMINI_API_KEY in the env. The saved key is encrypted with a key
  * derived from JWT_SECRET_KEY, so the database alone does not give it away.
  */
@@ -71,7 +71,7 @@ export const removeGeminiKey = async () => {
   );
 };
 
-/** The model chosen on the Advance AI page, else AUTO_MODEL: each message gets the one that suits it. */
+/** The model chosen on the Integration page, else AUTO_MODEL: each message gets the one that suits it. */
 export const loadGeminiModel = async (): Promise<string> => {
   const saved = await AssistantSettings.findOne({ server: serverId() }).select("model").lean();
   return saved?.model || AUTO_MODEL;

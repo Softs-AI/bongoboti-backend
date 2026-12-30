@@ -38,7 +38,7 @@ const failed = (res: any, what: string, error: any) => {
 /** `AdminVerify` loaded the user from the verified token. */
 export const isSuperAdmin = (req: any, res: any) => {
   if (req.body?.user?.role === "super-admin") return true;
-  fail(res, HttpStatusCode.Forbidden, "Only a super admin can change Advance AI settings.");
+  fail(res, HttpStatusCode.Forbidden, "Only a super admin can change Dalal Chat settings.");
   return false;
 };
 
@@ -54,7 +54,7 @@ const sendStatus = async (res: any, notice?: string) =>
   });
 
 const addHistory = (req: any, descriptions: string) =>
-  AddNewHistory({ userId: String(req.body.user._id), title: "Advance AI settings", descriptions }).catch(
+  AddNewHistory({ userId: String(req.body.user._id), title: "Dalal Chat settings", descriptions }).catch(
     () => console.error("assistant settings: audit log failed"),
   );
 
@@ -79,7 +79,7 @@ const checkModel = async (apiKey: string, model: string, saved: string): Promise
   } catch (error) {
     const e = failureOf("model check", error);
     if (e.status === 404) return { problem: `This key cannot use the model ${model}. Nothing was saved.`, missing: true };
-    if (e.status === 402) return { notice: `${saved}, but the key's Google billing account has no credit left. Add credit to use Advance AI.` };
+    if (e.status === 402) return { notice: `${saved}, but the key's Google billing account has no credit left. Add credit to use Dalal Chat.` };
     if (e.status !== undefined && e.status < 500 && e.status !== 429) {
       return { problem: `Gemini refused to answer with ${model} (${label(e)}). Nothing was saved. Try another model, or check billing in Google AI Studio.` };
     }
@@ -88,8 +88,8 @@ const checkModel = async (apiKey: string, model: string, saved: string): Promise
     if (backup) {
       return {
         notice: limited
-          ? `${saved}, but this key's usage limit for ${model} is reached. Advance AI will answer with ${backup} meanwhile.`
-          : `${saved}. ${model} is slow or busy right now, so Advance AI will answer with ${backup} until it is quick again.`,
+          ? `${saved}, but this key's usage limit for ${model} is reached. Dalal Chat will answer with ${backup} meanwhile.`
+          : `${saved}. ${model} is slow or busy right now, so Dalal Chat will answer with ${backup} until it is quick again.`,
       };
     }
     if (limited) return { notice: `${saved}, but this key's usage limit is reached for now. Check its quota or billing if this continues.` };
@@ -237,7 +237,7 @@ export const testAssistantConnection: RequestHandler = async (req, res) => {
             success: true,
             model: backup,
             durationMs: Date.now() - startedAt,
-            notice: `${model} ${why} right now, so Advance AI answers with ${backup}.`,
+            notice: `${model} ${why} right now, so Dalal Chat answers with ${backup}.`,
           });
         }
       }

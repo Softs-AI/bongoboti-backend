@@ -13,7 +13,7 @@ export const S3_BUCKET = process.env.S3_BUCKET_NAME!;
 export const S3_REGION = process.env.S3_BUCKET_REGION!;
 export const REDIS_ACCESS_KEY = process.env.REDIS_ACCESS_KEY!;
 // Courier API hosts. Credentials are NOT here: they are saved per courier
-// account from the admin panel (Couriers page) in the database. The env vars
+// account from the admin panel (Integration page) in the database. The env vars
 // below are optional and only exist to point at a sandbox.
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
 // Sandbox: https://courier-api-sandbox.pathao.com
@@ -37,6 +37,6 @@ export const SMS_PANEL_SENDER_ID = process.env.SMS_PANEL_SENDER_ID!;
 export const POS_BASE_URL = process.env.POS_BASE_URL!;
 export const POS_SHOP_ID = process.env.POS_SHOP_ID!;
 export const POS_API_KEY = process.env.POS_API_KEY!;
-// Advance AI (the agent in the admin panel). Server-side only.
+// Dalal Chat (the agent in the admin panel). Server-side only.
 export const GEMINI_API_KEY = (process.env.GEMINI_API_KEY ?? "").trim();
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL ?? "").trim() || "gemini-3.8-flash";

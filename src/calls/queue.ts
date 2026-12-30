@@ -150,7 +150,7 @@ export const callAbout = async (filter: { sessionId: string } | { _id: string },
   }
   const [settings, engineKey, geminiKey] = await Promise.all([callSettings(), loadEngineKey(), loadGeminiKey()]);
   if (!settings.connected || !engineKey) return "The call engine is not connected.";
-  if (!geminiKey) return "Add a Gemini key on the Advance AI page first.";
+  if (!geminiKey) return "Add a Gemini key on the Integration page first.";
 
   const before = draft.confirmationCall;
   const attempts = (before?.attempts ?? 0) + 1;
@@ -205,7 +205,7 @@ const tellLimit = async (limit: number) => {
     type: "confirmation_call",
     severity: "warning",
     title,
-    message: `The limit of ${limit} calls a day is reached. New orders are not called until tomorrow; call them yourself, or raise the limit on the Calls page.`,
+    message: `The limit of ${limit} calls a day is reached. New orders are not called until tomorrow; call them yourself, or raise the limit on the Integration page.`,
     entityType: "order",
     link: "/calls",
   });

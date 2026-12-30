@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 /**
- * The Gemini key and model an admin saved from the Advance AI page. Only the
+ * The Gemini key and model an admin saved from the Integration page. Only the
  * encrypted form of the key is stored; see src/assistant/geminiKey.ts.
  */
 export interface AssistantSettingsDocument extends Document {

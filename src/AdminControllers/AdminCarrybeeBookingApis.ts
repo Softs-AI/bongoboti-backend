@@ -480,7 +480,7 @@ const describeEvent = (event: string) => {
 /**
  * Carrybee calls this on every parcel status change. Set the URL on Carrybee's
  * Webhook Integration page as `{API}/v1/admin/courier-webhooks/carrybee/<courierId>`
- * with the courier's webhook secret; the Couriers page shows both.
+ * with the courier's webhook secret; the Integration page shows both.
  *
  * Carrybee sends the secret in `X-CB-Webhook-Integration-Header` and expects it
  * echoed back with status 202 — that is how it accepts the integration.

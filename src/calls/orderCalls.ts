@@ -36,8 +36,8 @@ export const callAboutPlacedOrder = async (id: string, byStaff: boolean): Promis
     if (limit) return limit;
   }
   const [engineKey, geminiKey] = await Promise.all([loadEngineKey(), loadGeminiKey()]);
-  if (!settings.connected || !engineKey) return "The call engine is not connected. Connect it on the Calls page.";
-  if (!geminiKey) return "Add a Gemini key on the Advance AI page first.";
+  if (!settings.connected || !engineKey) return "The call engine is not connected. Connect it on the Integration page.";
+  if (!geminiKey) return "Add a Gemini key on the Integration page first.";
 
   const before = order.confirmationCall;
   const attempts = (before?.attempts ?? 0) + 1;

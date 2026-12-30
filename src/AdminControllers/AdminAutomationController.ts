@@ -38,7 +38,7 @@ export const listRules: RequestHandler = async (_req, res) => {
     const of = (id: unknown, status: string) => counts.find((c: any) => String(c._id.rule) === String(id) && c._id.status === status);
     return res.json({
       success: true,
-      smsReady: isSmsConfigured(),
+      smsReady: await isSmsConfigured(),
       results: rules.map((rule) => ({
         ...rule,
         last30Days: Object.fromEntries(["done", "skipped", "failed", "waiting"].map((s) => [s, of(rule._id, s)?.n ?? 0])),

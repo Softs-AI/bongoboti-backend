@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 /**
- * Every Advance AI turn in one place: what the admin asked, what was answered, which tools ran and
+ * Every Dalal Chat turn in one place: what the admin asked, what was answered, which tools ran and
  * in which language. Nothing here is ever cleared by the admin: it is the
  * record to study the assistant on, and it outlives any chat history limit.
  *

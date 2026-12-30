@@ -70,7 +70,7 @@ export const sendAdminResetCode: RequestHandler = async (req, res) => {
       }
     );
 
-    const failure = describeSmsFailure(
+    const failure = await describeSmsFailure(
       await SendMessageToSingleNumber({
         phoneNumber: admin.mobileNumber,
         message: `Your Bongoboti admin password reset code is ${code}. It expires in 10 minutes. Do not share it.`,

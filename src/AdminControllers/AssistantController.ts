@@ -106,7 +106,7 @@ export const allowed = (req: any, res: any) => {
     return null;
   }
   if (!id.permissions) {
-    fail(res, HttpStatusCode.Forbidden, "Your role cannot use Advance AI.");
+    fail(res, HttpStatusCode.Forbidden, "Your role cannot use Dalal Chat.");
     return null;
   }
   return { ...id, permissions: id.permissions };
@@ -295,9 +295,9 @@ const auditToolCalls = async (
         .slice(0, AUDIT_ARGS_CAP);
       await AddNewHistory({
         userId: ids.userId,
-        title: `Advance AI: ${call.name}`,
+        title: `Dalal Chat: ${call.name}`,
         // The history page renders this as HTML.
-        descriptions: `Confirmed in Advance AI, ${call.ok ? "done" : "failed"}.${args ? ` ${escapeHtml(args)}` : ""}`,
+        descriptions: `Confirmed in Dalal Chat, ${call.ok ? "done" : "failed"}.${args ? ` ${escapeHtml(args)}` : ""}`,
       });
     } catch (error) {
       console.error(`assistant: audit log failed (${errorLabel(error)})`);
@@ -323,7 +323,7 @@ export const chatWithAssistant: RequestHandler = async (req, res) => {
       return fail(
         res,
         HttpStatusCode.ServiceUnavailable,
-        "Advance AI has no Gemini API key yet. A super admin can add it in Advance AI settings.",
+        "Dalal Chat has no Gemini API key yet. A super admin can add it on the Integration page.",
       );
     }
 
@@ -693,7 +693,7 @@ export const clearAssistantSession: RequestHandler = async (req, res) => {
 };
 
 // ---------------------------------------------------------------------------
-// Chat history (Advance AI page). The live chat is AssistantConversation; a
+// Chat history (Dalal Chat page). The live chat is AssistantConversation; a
 // finished one is moved to AssistantChatThread when a new chat starts or an
 // older one is reopened. Everything is scoped to the verified user.
 

@@ -6,12 +6,16 @@ import {
   describeSmsFailure,
   SendMessageToSingleNumber,
 } from "../Utils/SendMessage";
+import { AddNewHistory } from "../Utils/HistoryUtils";
 import { isBengaliText } from "../Utils/isBanglaText";
+import { readSmsPatch, saveSmsSettings, smsSettings } from "../Utils/smsSettings";
 
 export const adminGetSmsInfo: RequestHandler = async (req, res) => {
   try {
+    const { balanceAccount } = await smsSettings();
     const balance = await axios.get(
-      `https://smpp.revesms.com/sms/smsConfiguration/smsClientBalance.jsp?client=softs.ai`,
+      "https://smpp.revesms.com/sms/smsConfiguration/smsClientBalance.jsp",
+      { params: { client: balanceAccount } },
     );
 
     res.status(201).json({
@@ -26,6 +30,30 @@ export const adminGetSmsInfo: RequestHandler = async (req, res) => {
   }
 };
 
+export const adminGetSmsSettings: RequestHandler = async (_req, res) => {
+  try {
+    return res.json({ success: true, ...(await smsSettings()) });
+  } catch {
+    return res.status(500).json({ success: false, message: "SMS settings could not be loaded." });
+  }
+};
+
+export const adminUpdateSmsSettings: RequestHandler = async (req, res) => {
+  try {
+    const read = readSmsPatch(req.body, (await smsSettings()).source === "panel");
+    if ("problem" in read) return res.status(400).json({ success: false, message: read.problem });
+    await saveSmsSettings(read.patch, req.body.user._id);
+    await AddNewHistory({
+      userId: String(req.body.user._id),
+      title: "SMS settings",
+      descriptions: `Changed: ${Object.keys(read.patch).join(", ")}`,
+    });
+    return res.json({ success: true, ...(await smsSettings()) });
+  } catch {
+    return res.status(500).json({ success: false, message: "SMS settings could not be saved." });
+  }
+};
+
 export const adminSendSingleMessage: RequestHandler = async (req, res) => {
   const { mobileNumber, name, message } = req.body;
   const { tokenPayload } = req.body;
@@ -35,7 +63,7 @@ export const adminSendSingleMessage: RequestHandler = async (req, res) => {
       message: message,
       userId: tokenPayload?._id,
     };
-    const failure = describeSmsFailure(
+    const failure = await describeSmsFailure(
       await SendMessageToSingleNumber(messageData),
     );
     if (failure) {
@@ -101,7 +129,7 @@ export const adminSendCouponToLoyalCustomers: RequestHandler = async (
           message: personalizedMessage,
           userId: tokenPayload?._id,
         });
-        const failure = describeSmsFailure(response);
+        const failure = await describeSmsFailure(response);
         if (failure) throw new Error(failure);
         sentCount += 1;
       } catch (err: any) {

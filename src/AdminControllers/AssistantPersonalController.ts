@@ -50,7 +50,7 @@ export const saveAssistantPersonal: RequestHandler = async (req, res) => {
   }
 };
 
-/** Forgets one note, or with no text everything Advance AI learned. Preferences stay. */
+/** Forgets one note, or with no text everything Dalal Chat learned. Preferences stay. */
 export const forgetAssistantMemory: RequestHandler = async (req, res) => {
   const id = allowed(req, res);
   if (!id) return;

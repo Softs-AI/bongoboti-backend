@@ -4,7 +4,7 @@ import { AddNewHistory } from "../Utils/HistoryUtils";
 import { HttpStatusCode } from "axios";
 import crypto from "crypto";
 
-/** Only the Couriers page, open to these roles, needs the saved credentials. */
+/** Only the Integration page, open to these roles, needs the saved credentials. */
 const CREDENTIAL_ROLES = ["super-admin", "admin"];
 const CREDENTIAL_FIELDS =
   "-apiKey -apiSecret -username -password -clientContext -webhookSecret";

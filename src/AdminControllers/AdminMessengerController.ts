@@ -415,7 +415,7 @@ export const saveMessengerSettings: RequestHandler = async (req, res) => {
     }
     let notice: string | undefined;
     if (typeof body?.aiEnabled === "boolean") {
-      if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Advance AI page first.");
+      if (body.aiEnabled && !(await loadGeminiKey())) return fail(res, 400, "Add a Gemini key on the Integration page first.");
       if (body.aiEnabled && !connecting && !status.connected) {
         return fail(res, 400, "Connect the Page before turning AI on.");
       }

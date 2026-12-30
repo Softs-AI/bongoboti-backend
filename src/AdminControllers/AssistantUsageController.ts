@@ -20,7 +20,7 @@ const SUMS = {
   costUsd: { $sum: "$costUsd" },
 };
 
-/** Advance AI's own count of its Gemini use, for the last `days` days in Dhaka. */
+/** Dalal Chat's own count of its Gemini use, for the last `days` days in Dhaka. */
 export const getAssistantUsage: RequestHandler = async (req, res) => {
   if (!isSuperAdmin(req, res)) return;
   const days = Number(req.query.days ?? 7);

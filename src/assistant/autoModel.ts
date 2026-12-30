@@ -1,5 +1,5 @@
 /**
- * "Automatic" in the Advance AI settings: each message goes to the model that
+ * "Automatic" in the Dalal Chat settings: each message goes to the model that
  * suits it. The kind of work is read from the words alone, because asking a
  * model to decide would cost a second or more before every reply.
  */

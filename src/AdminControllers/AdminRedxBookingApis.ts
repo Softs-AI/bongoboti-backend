@@ -351,7 +351,7 @@ const REDX_IN_TRANSIT_STATUSES = new Set([
  * RedX calls this on every parcel status change. Configure the callback URL in
  * the RedX merchant panel (Developer APIs → Webhook) as
  * `{API}/v1/admin/courier-webhooks/redx/<courierId>?token=<courier apiSecret>`;
- * the Couriers page in the admin panel shows it ready to copy.
+ * the Integration page in the admin panel shows it ready to copy.
  *
  * Every event is recorded in the order's tracking history. Only the move from
  * "Tracking Id Added" to "Parcel Sent" is applied automatically: final states
