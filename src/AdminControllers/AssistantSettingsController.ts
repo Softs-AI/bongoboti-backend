@@ -11,15 +11,20 @@ import {
 } from "../assistant/geminiClient";
 import {
   geminiKeyStatus,
+  leaveSoftAi,
   loadGeminiKey,
   loadGeminiModel,
+  loadSoftAi,
   removeGeminiKey,
   saveGeminiKey,
   saveGeminiModel,
   saveMonthlyBudget,
+  saveSoftAi,
+  softAiStatus,
 } from "../assistant/geminiKey";
 import { priceStatus } from "../assistant/geminiPrices";
 import { loadKeyQuota } from "../assistant/keyQuota";
+import { listSoftModels } from "../assistant/softAiClient";
 import { assistantChatLimiter } from "../assistant/rateLimiter";
 import { wakeAllModels } from "../assistant/modelRace";
 import { AddNewHistory } from "../Utils/HistoryUtils";
@@ -45,13 +50,17 @@ export const isSuperAdmin = (req: any, res: any) => {
 /** Automatic has no model of its own, so its first choice is tried. */
 const modelToTry = (choice: string) => (choice === AUTO_MODEL ? AUTO_CHECK_MODEL : choice);
 
-const sendStatus = async (res: any, notice?: string) =>
-  res.status(HttpStatusCode.Ok).json({
+const sendStatus = async (res: any, notice?: string) => {
+  const soft = await softAiStatus();
+  return res.status(HttpStatusCode.Ok).json({
     success: true,
     ...(await geminiKeyStatus()),
-    model: await loadGeminiModel(),
+    // Empty while Soft AI answers, so that no Gemini model shows as in use.
+    model: soft.softModel ? "" : await loadGeminiModel(),
+    ...soft,
     ...(notice ? { notice } : {}),
   });
+};
 
 const addHistory = (req: any, descriptions: string) =>
   AddNewHistory({ userId: String(req.body.user._id), title: "Dalal Chat settings", descriptions }).catch(
@@ -111,6 +120,73 @@ const checkKey = async (apiKey: string): Promise<KeyCheck> => {
     }
   }
   return {};
+};
+
+/** The models a Soft AI key can use, or why there are none. */
+const softModels = async (apiKey: string): Promise<{ models: string[]; problem?: string }> => {
+  try {
+    return { models: await listSoftModels(apiKey) };
+  } catch (error) {
+    const e = failureOf("Soft AI model list", error);
+    return {
+      models: [],
+      problem:
+        e.status === 401 || e.status === 403
+          ? "Soft AI did not accept this key. Check it and try again."
+          : "Soft AI could not be reached. Please try again in a minute.",
+    };
+  }
+};
+
+/** The key just typed, else the saved one. */
+const softKeyOf = async (body: any): Promise<{ apiKey: string; isNew: boolean } | null> => {
+  const typed = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+  if (typed) return KEY_PATTERN.test(typed) ? { apiKey: typed, isNew: true } : null;
+  const saved = await loadSoftAi();
+  return saved ? { apiKey: saved.apiKey, isNew: false } : null;
+};
+
+/** POST, so that a key being tried never lands in a URL. */
+export const listSoftAiModels: RequestHandler = async (req, res) => {
+  if (!isSuperAdmin(req, res)) return;
+  try {
+    const key = await softKeyOf(req.body);
+    if (!key) return fail(res, HttpStatusCode.BadRequest, "Paste the full Soft AI key.");
+    const { models, problem } = await softModels(key.apiKey);
+    if (problem) return fail(res, HttpStatusCode.UnprocessableEntity, problem);
+    return res.status(HttpStatusCode.Ok).json({ success: true, models });
+  } catch (error) {
+    return failed(res, "listing Soft AI models", error);
+  }
+};
+
+/** Saves the model, and the key when one is given, and moves Dalal Chat to Soft AI. */
+export const chooseSoftAi: RequestHandler = async (req, res) => {
+  if (!isSuperAdmin(req, res)) return;
+  try {
+    const key = await softKeyOf(req.body);
+    if (!key) return fail(res, HttpStatusCode.BadRequest, "Paste the full Soft AI key.");
+    const { models, problem } = await softModels(key.apiKey);
+    if (problem) return fail(res, HttpStatusCode.UnprocessableEntity, problem);
+    const model = req.body?.model;
+    if (!models.includes(model)) return fail(res, HttpStatusCode.BadRequest, "Choose a model from the list.");
+    await saveSoftAi(model, key.isNew ? key.apiKey : undefined);
+    await addHistory(req, `Dalal Chat set to Soft AI, model ${model}.`);
+    return await sendStatus(res);
+  } catch (error) {
+    return failed(res, "saving Soft AI", error);
+  }
+};
+
+export const removeSoftAi: RequestHandler = async (req, res) => {
+  if (!isSuperAdmin(req, res)) return;
+  try {
+    await leaveSoftAi(true);
+    await addHistory(req, "Soft AI key removed. Dalal Chat uses Gemini.");
+    return await sendStatus(res);
+  } catch (error) {
+    return failed(res, "removing Soft AI", error);
+  }
 };
 
 export const getAssistantSettings: RequestHandler = async (req, res) => {
@@ -191,6 +267,7 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
     const model = typeof req.body?.model === "string" ? req.body.model.trim() : "";
     if (model === AUTO_MODEL) {
       await saveGeminiModel(null);
+      await leaveSoftAi();
       wakeAllModels();
       await addHistory(req, "Gemini model set to automatic.");
       return await sendStatus(res);
@@ -204,6 +281,7 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
     const check = await checkModel(apiKey, model, "Model saved");
     if ("problem" in check) return fail(res, HttpStatusCode.UnprocessableEntity, check.problem);
     await saveGeminiModel(model);
+    await leaveSoftAi();
     wakeAllModels();
     await addHistory(req, `Gemini model set to ${model}.`);
     return await sendStatus(res, check.notice);
@@ -216,6 +294,13 @@ export const chooseAssistantModel: RequestHandler = async (req, res) => {
 export const testAssistantConnection: RequestHandler = async (req, res) => {
   if (!isSuperAdmin(req, res)) return;
   try {
+    const soft = await loadSoftAi();
+    if (soft?.model) {
+      const startedAt = Date.now();
+      const { problem } = await softModels(soft.apiKey);
+      if (problem) return fail(res, HttpStatusCode.BadGateway, problem);
+      return res.status(HttpStatusCode.Ok).json({ success: true, model: soft.model, durationMs: Date.now() - startedAt });
+    }
     const [apiKey, choice] = await Promise.all([loadGeminiKey(), loadGeminiModel()]);
     const model = modelToTry(choice);
     if (!apiKey) return fail(res, HttpStatusCode.Conflict, "Add an API key first.");

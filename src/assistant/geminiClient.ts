@@ -48,7 +48,7 @@ export class GeminiError extends Error {
   }
 }
 
-const toGeminiError = (error: any) => {
+export const toGeminiError = (error: any) => {
   const body = error?.response?.data;
   const word = (Array.isArray(body) ? body[0] : body)?.error?.status;
   const failure = new GeminiError(
