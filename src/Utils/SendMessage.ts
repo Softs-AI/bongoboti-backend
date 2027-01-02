@@ -107,7 +107,7 @@ export const SendMessageToSingleNumber = async ({
     : phoneNumber;
 
   try {
-    const { status, reply } = await callGateway(account.provider.send(account.values, convertedNumber, message));
+    const { status, reply } = await callGateway(account.provider.send(account.values, convertedNumber, message, Boolean(historyMessage)));
     const verdict = readVerdict(status, reply, account);
     // An answer nobody expected is shown as it is, so an admin can see what the gateway said.
     const said = verdict.text ?? (verdict.outcome === "sent" ? "" : typeof reply === "string" ? reply : JSON.stringify(reply));

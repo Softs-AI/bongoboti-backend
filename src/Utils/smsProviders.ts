@@ -46,7 +46,8 @@ export interface SmsProvider {
   /** Where to find the account's details. */
   hint: string;
   fields: SmsField[];
-  send: (values: SmsValues, phone: string, message: string) => SmsRequest;
+  /** `isCode` marks a one-time code, for gateways with a separate route for those. */
+  send: (values: SmsValues, phone: string, message: string, isCode?: boolean) => SmsRequest;
   /** `reply` is the parsed JSON, else the text. */
   read: (reply: any, values: SmsValues) => SmsVerdict;
   balance?: { request: (values: SmsValues) => SmsRequest; read: (reply: any) => unknown };
@@ -255,6 +256,34 @@ export const SMS_PROVIDERS: SmsProvider[] = [
     read: (reply) => {
       const sms = Array.isArray(reply) ? reply[0] : reply;
       return byCode(sms?.status, "SENT", sms?.statusmsg);
+    },
+  },
+  {
+    id: "smsbangladesh",
+    label: "SMS Bangladesh",
+    hint: "The user name and password you sign in to panel.smsbangladesh.com with.",
+    fields: [
+      { key: "userName", label: "User name", required: true },
+      { key: "password", label: "Password", secret: true, required: true },
+      { ...SENDER, label: "Sender ID or masking name" },
+    ],
+    // Its document says http, which now only redirects.
+    send: (v, phone, message, isCode) => ({
+      method: "GET",
+      url: `https://panel.smsbangladesh.com/${isCode ? "otp" : "api"}`,
+      params: { user: v.userName, password: v.password, from: v.senderId, to: with880(phone), text: message },
+    }),
+    read: (reply) => {
+      const verdict = byCode(reply?.response_code, "100", reply?.message);
+      // The request can succeed while its one number fails: bulk and codes say so differently.
+      const number = reply?.delivery_status?.[0];
+      const failed = String(reply?.success) === "0" || (number && String(number.Status) === "0") || /^failed$/i.test(String(reply?.status));
+      return verdict.outcome === "sent" && failed ? { outcome: "refused", text: "The gateway could not deliver it to this number." } : verdict;
+    },
+    balance: {
+      request: (v) => ({ method: "GET", url: "https://panel.smsbangladesh.com/balance", params: { user: v.userName, password: v.password } }),
+      // The field is really named "AVAILABLE BALANCE =".
+      read: (reply) => Object.entries(reply ?? {}).find(([name]) => /^available balance/i.test(name))?.[1],
     },
   },
   {

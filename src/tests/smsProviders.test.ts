@@ -39,6 +39,7 @@ const VALUES: Record<string, Record<string, string>> = {
   mimsms: { apiKey: "secret-key-1", senderId: "Shop", userName: "me@example.test" },
   ssl: { apiKey: "secret-key-1", senderId: "Shop" },
   greenweb: { apiKey: "secret-key-1" },
+  smsbangladesh: { userName: "shop", password: "secret-pass-1", senderId: "Shop" },
   custom: { url: "https://sms.example.com/send", method: "get", phoneFormat: "880", params: "to={phone}\ntext={message}\nk={key}", apiKey: "secret-key-1", successText: "queued" },
 };
 
@@ -70,6 +71,7 @@ const CASES: { id: string; sent: unknown; refused: unknown; reason: RegExp; phon
   { id: "mimsms", sent: { statusCode: "200", status: "Success", trxnId: "A1", responseResult: "SMS sent" }, refused: { statusCode: "401", status: "Unauthorized", trxnId: "LV", responseResult: "Invalid UserName & Password" }, reason: /Invalid UserName/, phone: "MobileNumber", text: "Message", number: "8801712345678", path: "/api/SmsSending/SMS" },
   { id: "ssl", sent: { status: "SUCCESS", status_code: 200, error_message: "", smsinfo: [{ sms_status: "SUCCESS", sms_body: "Hello & bye", reference_id: "r1" }] }, refused: { status: "FAILED", status_code: 4025, error_message: "Invalid MSISDN", smsinfo: [] }, reason: /Invalid MSISDN/, phone: "msisdn", text: "sms", number: "8801712345678", path: "/api/v3/send-sms" },
   { id: "greenweb", sent: [{ to: "01712345678", status: "SENT", statusmsg: "SMS Sent" }], refused: [{ token: "secret-key-1", status: "FAILED", statusmsg: "Invalid Token secret-key-1" }], reason: /Invalid Token/, phone: "to", text: "message", number: "01712345678", path: "/api.php" },
+  { id: "smsbangladesh", sent: { success: 1, message: "SMS send successfully.", response_code: 100, campaign_cost: 0.5, delivery_status: [{ MSISDN: "8801712345678", Status: 1, StatusText: "Sent" }] }, refused: { success: 0, message: "Your Balance is not sufficient.", response_code: 106, campaign_cost: 0 }, reason: /not sufficient.*106/, phone: "to", text: "text", number: "8801712345678", path: "/api" },
   { id: "custom", sent: '{"state":"Queued"}', refused: "", reason: /./, phone: "to", text: "text", number: "8801712345678", path: "/send" },
 ];
 
@@ -125,6 +127,21 @@ test("a custom gateway: JSON with nesting, headers, and a reply without the agre
   assert.equal(asked!.auth, "Bearer secret-key-1");
   assert.equal(result?.outcome, "unclear");
   assert.match((await describeSmsFailure(result))!, /rejected/);
+});
+
+test("SMS Bangladesh: codes take their own route, and a failed number is not sent", async () => {
+  use("smsbangladesh");
+  reply({ success: 1, response_code: 100, message: "SMS send successfully.", status: "Delivered" });
+  assert.equal((await sendSms("Code 445566", { historyMessage: "hidden" }))?.outcome, "sent");
+  assert.equal(asked!.path, "/otp");
+  reply({ success: 1, response_code: 100, message: "SMS send successfully.", status: "Failed" });
+  assert.equal((await sendSms("Code 445566", { historyMessage: "hidden" }))?.outcome, "refused");
+  reply({ success: 1, response_code: 100, message: "SMS send successfully.", delivery_status: [{ Status: 0, StatusText: "Failed" }] });
+  assert.equal((await sendSms())?.outcome, "refused");
+  reply({ message: "Active Balance Available", response_code: 110, "AVAILABLE BALANCE =": "502.56559" });
+  assert.equal(await smsBalance(), 502.56559);
+  reply({ message: "Please use valid user credentials.", response_code: 105 });
+  assert.equal(await smsBalance(), null);
 });
 
 test("balances are read as numbers, and are null when unknown", async () => {
