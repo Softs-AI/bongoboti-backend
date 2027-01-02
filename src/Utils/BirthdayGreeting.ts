@@ -14,7 +14,7 @@
 import moment from "moment-timezone";
 import Users from "../Models/UserModels";
 import { isBengaliText } from "./isBanglaText";
-import { readGatewayStatus, SendMessageToSingleNumber } from "./SendMessage";
+import { SendMessageToSingleNumber } from "./SendMessage";
 
 /** Bangladesh Standard Time. UTC+6 year round — no daylight saving to track. */
 const TIMEZONE = "Asia/Dhaka";
@@ -127,10 +127,9 @@ export const sendBirthdayGreetings =
         });
 
         // A network error is swallowed by the sender and comes back undefined;
-        // a refusal comes back as a 200 with a non-zero status. Either way the
+        // a refusal comes back with its outcome. Either way the
         // claim is released so the next sweep retries this customer today.
-        const gatewayStatus = readGatewayStatus(response);
-        if (gatewayStatus !== "0") {
+        if (response?.outcome !== "sent") {
           summary.failed += 1;
           console.log(
             `birthday greeting rejected for ${user.mobileNumber}:`,

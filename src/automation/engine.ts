@@ -7,7 +7,7 @@ import { isRestriction, loadRestriction } from "../messenger/restriction";
 import Users from "../Models/UserModels";
 import { createAdminNotification } from "../Utils/AdminNotifications";
 import { normaliseBdPhone } from "../Utils/phoneNumber";
-import { isSmsConfigured, readGatewayStatus, SendMessageToSingleNumber } from "../Utils/SendMessage";
+import { isSmsConfigured, SendMessageToSingleNumber } from "../Utils/SendMessage";
 import { findSubjects, whyNot } from "./find";
 import { dayStart, fits, isMarketing, Outcome, render, Rule, settle, Subject, waitForDay } from "./rules";
 
@@ -112,10 +112,11 @@ const act = async (rule: AutomationRuleDocument, run: AutomationRunDocument, now
   if (stop) return stop;
   await AutomationRun.updateOne({ _id: run._id }, { $set: { customer: phone } });
   const answer = await SendMessageToSingleNumber({ phoneNumber: phone, message: text, userId: subject.userId ?? (undefined as any), isPromotional: run.marketing });
-  const status = readGatewayStatus(answer);
-  if (status === "0") return { did: "done" };
-  // Without an answer it may have gone out.
-  return status === undefined ? { did: "fail", note: "The SMS gateway did not answer." } : { did: "retry", note: `The SMS gateway refused it (${status}).` };
+  if (answer?.outcome === "sent") return { did: "done" };
+  const why = answer?.text || answer?.code;
+  if (answer?.outcome === "refused") return { did: "retry", note: `The SMS gateway refused it${why ? ` (${why})` : ""}.` };
+  // It may have gone out.
+  return { did: "fail", note: answer ? `The SMS gateway did not confirm it${why ? ` (${why})` : ""}.` : "The SMS gateway did not answer." };
 };
 
 /** Staff hear once an hour at most that a rule fails. */

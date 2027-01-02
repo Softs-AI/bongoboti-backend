@@ -1,26 +1,20 @@
-import axios from "axios";
 import { RequestHandler } from "express";
 import SmsHistory from "../AdminModels/SmsModel";
 import Users from "../Models/UserModels";
 import {
   describeSmsFailure,
   SendMessageToSingleNumber,
+  smsBalance,
 } from "../Utils/SendMessage";
 import { AddNewHistory } from "../Utils/HistoryUtils";
 import { isBengaliText } from "../Utils/isBanglaText";
-import { readSmsPatch, saveSmsSettings, smsSettings } from "../Utils/smsSettings";
+import { readSmsPatch, savedSmsAccount, saveSmsSettings, smsSettings } from "../Utils/smsSettings";
 
 export const adminGetSmsInfo: RequestHandler = async (req, res) => {
   try {
-    const { balanceAccount } = await smsSettings();
-    const balance = await axios.get(
-      "https://smpp.revesms.com/sms/smsConfiguration/smsClientBalance.jsp",
-      { params: { client: balanceAccount } },
-    );
-
     res.status(201).json({
       message: "SMS Info retrieved successfully",
-      result: { balance: balance?.data?.Balance ?? 0 },
+      result: { balance: await smsBalance() },
       status: true,
     });
   } catch (error: any) {
@@ -40,13 +34,13 @@ export const adminGetSmsSettings: RequestHandler = async (_req, res) => {
 
 export const adminUpdateSmsSettings: RequestHandler = async (req, res) => {
   try {
-    const read = readSmsPatch(req.body, (await smsSettings()).source === "panel");
+    const read = readSmsPatch(req.body, await savedSmsAccount(req.body?.provider));
     if ("problem" in read) return res.status(400).json({ success: false, message: read.problem });
     await saveSmsSettings(read.patch, req.body.user._id);
     await AddNewHistory({
       userId: String(req.body.user._id),
       title: "SMS settings",
-      descriptions: `Changed: ${Object.keys(read.patch).join(", ")}`,
+      descriptions: `Gateway: ${read.patch.provider.label}. Changed: ${read.patch.changed.join(", ") || "nothing else"}`,
     });
     return res.json({ success: true, ...(await smsSettings()) });
   } catch {
@@ -213,16 +207,19 @@ export const adminSendBulkMessage: RequestHandler = async (req, res) => {
     );
 
     // Separate success & failed
-    const success = results.filter((r) => r.status === "fulfilled").length;
-    const failed = results.filter((r) => r.status === "rejected");
+    const success = results.filter((r) => r.status === "fulfilled" && r.value?.outcome === "sent").length;
+    const failedNumbers = phoneNumbers.filter((_: string, index: number) => {
+      const r = results[index];
+      return r.status === "rejected" || r.value?.outcome !== "sent";
+    });
 
     res.status(200).json({
       status: true,
       message: "Bulk SMS process completed",
       total: phoneNumbers.length,
       success,
-      failed: failed.length,
-      failedNumbers: failed.map((_, index) => phoneNumbers[index]), // simple mapping
+      failed: failedNumbers.length,
+      failedNumbers,
     });
   } catch (error: any) {
     res.status(500).json({

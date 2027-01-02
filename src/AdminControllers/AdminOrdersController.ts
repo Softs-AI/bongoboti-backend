@@ -650,9 +650,9 @@ export const adminSendMessage: RequestHandler = async (req, res) => {
     };
     const response = await SendMessageToSingleNumber(messageData);
     return res.status(200).json({
-      message: "Elit buzz Api",
+      message: "SMS gateway",
       status: true,
-      result: response.data,
+      result: response,
     });
   } catch (error) {
     console.error(error);
